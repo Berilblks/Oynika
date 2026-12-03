@@ -1,0 +1,30 @@
+# Independent, manually started screenshot workflow. No publishing or signing.
+# Existing Workflow Editor production settings are not replaced by this file.
+workflows:
+  ipad-store-screenshots:
+    name: ipad-store-screenshots
+    instance_type: mac_mini_m2
+    max_build_duration: 35
+    environment:
+      flutter: 3.38.10
+      xcode: 26.6
+      cocoapods: default
+    cache:
+      cache_paths:
+        - $HOME/.pub-cache
+    scripts:
+      - name: Prepare pinned source and exact iPad simulator
+        script: python3 tool/ipad_screenshots.py prepare --root "$CM_BUILD_DIR"
+      - name: Build simulator app from 8eba674 (no IPA, no upload)
+        script: |
+          set -euo pipefail
+          unset DART_DEFINES FLUTTER_BUILD_ARGS
+          cd "$CM_BUILD_DIR/build/ipad-screenshot-source"
+          flutter pub get --enforce-lockfile
+          flutter build ios --simulator --debug --no-pub
+      - name: Open Simulator and wait for screenshots (maximum 15 minutes)
+        script: python3 tool/ipad_screenshots.py session --root "$CM_BUILD_DIR"
+    artifacts:
+      - build/ipad_screenshots/*.png
+      - build/ipad_screenshots/*.json
+      - build/ipad_screenshots.zip
