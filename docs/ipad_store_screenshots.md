@@ -17,9 +17,21 @@ Xcode 26.6 ve M2 macOS builder seçilidir. Xcode sürümü ilgili hesapta yoksa
 başlatmadan önce uygun makine imajı kontrol edilmelidir; otomatik Xcode/runtime
 indirme yapılmaz.
 
-Device type yalnızca `com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4`.
-Kurulu ve kullanılabilir iOS runtime seçilir; cihaz/runtime yoksa erken hata verir.
-Başka iPad/iPhone modeliyle veya görsel ölçekleyerek devam etmez.
+İlk adım `xcrun simctl list devicetypes/devices/runtimes --json` envanterlerini
+ayrı ayrı loglar ve `simulator-inventory.json` artifact'ine yazar. Öncelik sırası:
+13 inç iPad Pro M4 → M5 → 12.9 inç iPad Pro 6./5./4./3. nesil. Gerçek cihaz
+tipinin adı ve identifier'ı noktalama farkları normalleştirilerek aynı modele
+işaret etmeli; iPhone ve 11 inç iPad seçilmez. Identifier sabit bir yazıma bağlı değildir.
+Uygun mevcut cihaz varsa type identifier üzerinden yeniden kullanılır; yoksa
+kurulu device type ile bir cihaz oluşturulur. Runtime'ın kullanılabilirliği ve
+device type'ın minimum/maksimum runtime sınırları denetlenir.
+
+13 inç M4/M5 için **2064 × 2752**, 12.9 inç modeller için **2048 × 2732** doğal
+portrait PNG beklenir. Flutter derlenmeden önce boot edilen cihazdan geçici bir
+framebuffer PNG alınır ve gerçek çözünürlük kontrol edilir. Yatay tutulmuş mevcut
+cihaz bu kontrolden geçebilir; asıl beşli çekimde portrait zorunludur. Ekran görüntüsü
+esnetilmez/kırpılmaz. Desteklenen model/runtime yoksa açıklayıcı hata ve envanterle
+erken durulur; runtime indirme veya Flutter build başlatılmaz.
 
 **Bu dosya hazırlanırken Codemagic/Mac/Simulator çalıştırılmadı.** Windows kontrolleri
 gerçek iPad görüntüsünün, VNC bağlantısının veya native build'in başarılı olduğunu
@@ -95,7 +107,8 @@ Simulator penceresinin zoom oranı PNG çözünürlüğünü etkilemez.
   screenshot çekmeden önce klavyeyi kapatın. Sorun varsa kodu değiştirmeden raporlayın.
 
 Kontroller tamamlanınca `Oynika-finish.command` dosyasını çift tıklayın.
-Bu yardımcı beş dosyanın varlığını ve **2064 × 2752** boyutlarını doğrular;
+Bu yardımcı beş dosyanın varlığını ve seçilen cihazın **2064 × 2752** veya
+**2048 × 2732** boyutlarını doğrular; aynı sette farklı boyutları kabul etmez;
 eksik/yanlış boyutlu dosya varsa bitirmez. **Ekranın doğru içerik olduğunu otomatik
 anlamaz; görsel kontrol size aittir.** Yanlış portrait ölçüsü çıktığında simülatör
 modelini/rotasyonu düzeltin; resimleri esnetmeyin.
@@ -113,6 +126,10 @@ toplama tamamlanmayabilir. VNC'yi kapatmak da bitirme işareti sayılmaz.
   garanti verilemez: 15 dakika sonunda eksik çekim hata sayılır ve mevcut dosyalar
   paketlenir. Codemagic'in 35 dakikalık zorla sonlandırması final paketlemeyi kesebilir.
 - Tek simulator build üretilir; capture sırasında tekrar build yapılmaz.
+- Envanter komutları 30 saniye, simülatör boot beklemesi 180 saniye ve oturum
+  sonu shutdown 20 saniye ile sınırlıdır. Büyük `$HOME/.pub-cache` cache kaydı
+  kaldırılmıştır; cache hazırlama/kaydetme için ek adım yoktur. Bu tercih sonraki
+  pub indirmelerini artırabilir, ama erken seçim hatasında cache paketlenmesini önler.
 - İlk kurulumun süresi hesaba/imaja bağlıdır. 15 dakikalık çekim penceresi için
   başlamadan ekran listesini ve VNC Viewer'ı hazırlayın. Gereksiz yere ikinci build
   başlatmayın. Uygulama açılmazsa canlı adımın loguna bakıp oturumu sonlandırın.
@@ -124,6 +141,8 @@ Workflow bitince build sayfasının Artifacts bölümünden:
 - `01-home.png` … `05-who-am-i.png`
 - `ipad_screenshots.zip`
 - `session.json`: kaynak SHA, simulator/runtime ve araç sürümleri
+- `simulator-inventory.json`: kurulu cihaz tipleri, cihazlar ve runtime listeleri;
+  uyumlu model bulunamadığında da log ve JSON olarak elde edilir
 - `result.json`: tamamlanma durumu, bulunan dosyalar ve native Podfile.lock
 
 dosyalarını indirin. `captured` sonucu insan tarafından görsel onay verildiği
@@ -141,6 +160,27 @@ git diff --check
 Testlerde yalnızca PNG başlık/ölçü kontrolü için sentetik header kullanılır; test
 dosyaları gerçek screenshot olarak sunulmaz. PyYAML yalnızca yerel YAML testinde
 kullanılır; macOS capture helper'ı Python standart kütüphanesiyle çalışır.
+
+## İlk hata ve Cleaning up değerlendirmesi
+
+Build `6b115912620e0c1c9d75171c` (commit `4725b4d`) için iletilen hata, tek bir
+M4 identifier'ının bire bir aranması sırasında oluşmuştur. Gerçek builder envanteri
+o çalışmada loglanmadığından, M4'ün hiç kurulu olmaması ile identifier yazımının
+farklı olması henüz ayırt edilemez. Yeni seçim ve envanter kayıtları ikisini de ele alır.
+
+Bu hata kaynak çıkarma, simulator boot, Flutter build ve 15 dakikalık capture
+beklemesinden **önce** oluşur; dolayısıyla bildirilen **9 dakika 53 saniye Cleaning up**
+süresi bu capture döngüsünden kaynaklanamaz. Codemagic belgesi, build tamamlandıktan
+sonra makineye bağlantı için 10 dakika erişim penceresi olduğunu belirtir. Sürenin
+buna yakın olması VNC/SSH erişim beklemesini olası kılar; kesin kök neden veya
+bu sürenin faturalandırılması tam cleanup logu/hesap görünümü olmadan doğrulanamaz.
+Platform temizliği, cache işlemleri veya aktif uzak oturum da ayrıca incelenmelidir.
+
+VNC altyapısı korunmuştur; YAML'ın Codemagic'in kendi uzak erişim bekleme süresini
+kaldırdığı iddia edilmez. Başarılı çekimde `finish` kullanın. Erken hata olursa
+otomatik yeniden build başlatmayın; önce envanter artifact'ini alın, uzak oturumu
+kapatın ve gerekirse devam eden debug erişimini Codemagic UI'dan sonlandırın.
+Ham cleanup logu gerekirse Codemagic desteğine yukarıdaki Build ID ile iletilmelidir.
 
 ## Resmî kaynaklar
 

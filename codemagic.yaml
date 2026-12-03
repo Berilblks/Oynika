@@ -9,11 +9,8 @@ workflows:
       flutter: 3.38.10
       xcode: 26.6
       cocoapods: default
-    cache:
-      cache_paths:
-        - $HOME/.pub-cache
     scripts:
-      - name: Prepare pinned source and exact iPad simulator
+      - name: Log simulator inventory and prepare compatible iPad
         script: python3 tool/ipad_screenshots.py prepare --root "$CM_BUILD_DIR"
       - name: Build simulator app from 8eba674 (no IPA, no upload)
         script: |

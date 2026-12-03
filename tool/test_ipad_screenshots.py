@@ -18,6 +18,19 @@ def png_header(path, size=capture.SIZE):
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", *size))
 
 
+def inventory(models=("m4",), available=True):
+    names = {
+        "m4": "iPad Pro 13-inch (M4)", "m5": "iPad Pro 13-inch (M5)",
+        "12.9": "iPad Pro (12.9-inch) (6th generation)",
+        "iphone": "iPhone 16 Pro", "11": "iPad Pro 11-inch (M4)",
+    }
+    runtime = {"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
+               "version": "26.5", "isAvailable": available}
+    types = [{"name": names[m], "identifier": "com.apple.CoreSimulator.SimDeviceType." +
+              names[m].replace(" ", "-")} for m in models]
+    return {"devicetypes": types, "runtimes": [runtime], "devices": {runtime["identifier"]: []}}
+
+
 class CaptureTests(unittest.TestCase):
     def test_expected_source(self):
         self.assertEqual(capture.SOURCE_COMMIT, "8eba67423fe6d95bd666917f7f71f76bfe0a5c9b")
@@ -77,6 +90,112 @@ class CaptureTests(unittest.TestCase):
         runtimes = [{"identifier": f"com.apple.CoreSimulator.SimRuntime.iOS-{v}",
                      "version": v, "isAvailable": True} for v in ("26.5", "26.10")]
         self.assertEqual(capture.select_runtime(runtimes)["version"], "26.10")
+
+    def test_m4_name_and_identifier_with_parentheses(self):
+        device, _, _, size = capture.select_device(inventory())
+        self.assertEqual(device["name"], "iPad Pro 13-inch (M4)")
+        self.assertEqual(size, (2064, 2752))
+
+    def test_m5_fallback(self):
+        device, _, _, size = capture.select_device(inventory(("m5",)))
+        self.assertIn("M5", device["name"])
+        self.assertEqual(size, (2064, 2752))
+
+    def test_129_fallback(self):
+        device, _, _, size = capture.select_device(inventory(("12.9",)))
+        self.assertIn("12.9", device["name"])
+        self.assertEqual(size, (2048, 2732))
+
+    def test_prefer_m4_when_all_supported(self):
+        device, _, _, _ = capture.select_device(inventory(("12.9", "m5", "m4")))
+        self.assertIn("M4", device["name"])
+
+    def test_small_ipad_and_iphone_rejected(self):
+        with self.assertRaisesRegex(ValueError, "simulator-inventory.json"):
+            capture.select_device(inventory(("iphone", "11")))
+
+    def test_name_identifier_mismatch_rejected(self):
+        data = inventory(("m4", "m5"))
+        data["devicetypes"][0]["identifier"] = data["devicetypes"][1]["identifier"]
+        data["devicetypes"].pop()
+        with self.assertRaises(ValueError):
+            capture.select_device(data)
+
+    def test_device_runtime_compatibility(self):
+        data = inventory()
+        data["devicetypes"][0]["minRuntimeVersionString"] = "27.0"
+        with self.assertRaises(ValueError):
+            capture.select_device(data)
+        data["devicetypes"][0]["minRuntimeVersionString"] = "18.0"
+        data["devicetypes"][0]["maxRuntimeVersionString"] = "25.9"
+        with self.assertRaises(ValueError):
+            capture.select_device(data)
+
+    def test_unavailable_runtime_prevents_selection(self):
+        with self.assertRaises(ValueError):
+            capture.select_device(inventory(available=False))
+
+    def test_reuse_existing_device_via_type_identifier(self):
+        data = inventory()
+        device = {"name": "Custom iPad", "udid": "existing-ipad", "isAvailable": True,
+                  "deviceTypeIdentifier": data["devicetypes"][0]["identifier"], "state": "Booted"}
+        data["devices"][data["runtimes"][0]["identifier"]] = [device]
+        self.assertEqual(capture.select_device(data)[2]["udid"], "existing-ipad")
+
+    def test_existing_unavailable_device_not_reused(self):
+        data = inventory()
+        data["devices"][data["runtimes"][0]["identifier"]] = [
+            {"udid": "old", "isAvailable": False,
+             "deviceTypeIdentifier": data["devicetypes"][0]["identifier"]}]
+        self.assertIsNone(capture.select_device(data)[2])
+
+    def test_all_three_inventory_commands_logged_and_saved(self):
+        data = inventory()
+        with tempfile.TemporaryDirectory() as d:
+            with patch.object(capture, "run", side_effect=[json.dumps({k: data[k]}) for k in
+                              ("devicetypes", "devices", "runtimes")]) as commands:
+                self.assertEqual(capture.inventory_snapshot(Path(d)), data)
+                self.assertEqual(commands.call_count, 3)
+                self.assertTrue((Path(d) / "simulator-inventory.json").exists())
+
+    def test_129_complete_set_accepted(self):
+        with tempfile.TemporaryDirectory() as d:
+            output = Path(d)
+            for name in capture.SHOTS:
+                png_header(output / f"{name}.png", (2048, 2732))
+            capture.validate_shots(output)
+
+    def test_mixed_native_sizes_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            output = Path(d)
+            for name in capture.SHOTS:
+                png_header(output / f"{name}.png")
+            png_header(output / "05-who-am-i.png", (2048, 2732))
+            with self.assertRaises(ValueError):
+                capture.validate_shots(output)
+
+    def test_capture_129_native_png(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            output, _ = capture.paths(root)
+            output.mkdir(parents=True)
+            capture.write_json(output / "session.json", {
+                "udid": "ipad", "deadline": 10**12, "expected_pixels": [2048, 2732]})
+            def screenshot(*args, **kwargs):
+                png_header(Path(args[-1]), (2048, 2732))
+            with patch.object(capture, "run", side_effect=screenshot):
+                capture.capture(root, "01-home")
+            self.assertEqual(capture.png_size(output / "01-home.png"), (2048, 2732))
+
+    def test_selection_failure_happens_before_build_or_source_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            with patch.object(capture, "inventory_snapshot", return_value=inventory(("11",))):
+                with patch.object(capture, "run") as command:
+                    with self.assertRaises(ValueError):
+                        capture.prepare(root)
+                    command.assert_not_called()
+            self.assertFalse(capture.paths(root)[1].exists())
 
     def test_expired_session_does_not_capture(self):
         with tempfile.TemporaryDirectory() as d:

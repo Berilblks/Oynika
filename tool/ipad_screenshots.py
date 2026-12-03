@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import struct
 import subprocess
@@ -14,10 +15,9 @@ import time
 import zipfile
 
 SOURCE_COMMIT = "8eba67423fe6d95bd666917f7f71f76bfe0a5c9b"
-DEVICE_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4"
-DEVICE_NAME = "Oynika Screenshots iPad Pro 13-inch (M4)"
 SHOTS = ("01-home", "02-tabu", "03-charades", "04-undercover", "05-who-am-i")
 SIZE = (2064, 2752)
+ACCEPTED_SIZES = (SIZE, (2048, 2732))
 SESSION_SECONDS = 15 * 60
 
 
@@ -42,10 +42,16 @@ def png_size(path):
 
 
 def validate_shots(output):
+    state_file = output / "session.json"
+    expected = tuple(json.loads(state_file.read_text())["expected_pixels"]) if state_file.exists() else None
     for name in SHOTS:
         file = output / f"{name}.png"
-        if not file.is_file() or png_size(file) != SIZE:
-            raise ValueError(f"Missing or wrong size: {name}.png; expected {SIZE}")
+        if not file.is_file():
+            raise ValueError(f"Missing screenshot: {name}.png")
+        actual = png_size(file)
+        if actual not in ACCEPTED_SIZES or (expected is not None and actual != expected):
+            raise ValueError(f"Wrong size: {name}.png; expected {expected or ACCEPTED_SIZES}")
+        expected = actual
 
 
 def select_runtime(runtimes):
@@ -56,21 +62,91 @@ def select_runtime(runtimes):
     return max(choices, key=lambda r: tuple(int(n) for n in r["version"].split(".")))
 
 
+def model_family(value):
+    """Normalize punctuation, but require both canonical name and ID to agree."""
+    value = re.sub(r"[^a-z0-9]", "", value.lower())
+    if "ipadpro" not in value:
+        return None
+    for chip in ("m4", "m5"):
+        if "13inch" in value and chip in value:
+            return chip
+    for generation in ("6th", "5th", "4th", "3rd"):
+        if "129inch" in value and generation + "generation" in value:
+            return "12.9-" + generation
+    return None
+
+
+def runtime_number(version):
+    parts = [int(n) for n in version.split(".")]
+    parts = (parts + [0, 0])[:3]
+    return (parts[0] << 16) | (parts[1] << 8) | parts[2]
+
+
+def runtime_supported(device_type, runtime):
+    number = runtime_number(runtime["version"])
+    minimum = device_type.get("minRuntimeVersion", 0)
+    maximum = device_type.get("maxRuntimeVersion", 0xFFFFFFFF)
+    if "minRuntimeVersionString" in device_type:
+        minimum = runtime_number(device_type["minRuntimeVersionString"])
+    if "maxRuntimeVersionString" in device_type:
+        maximum = runtime_number(device_type["maxRuntimeVersionString"])
+    return minimum <= number <= maximum
+
+
+def select_device(inventory):
+    priorities = {name: rank for rank, name in enumerate(
+        ("m4", "m5", "12.9-6th", "12.9-5th", "12.9-4th", "12.9-3rd"))}
+    choices = []
+    for device_type in inventory["devicetypes"]:
+        identifier = device_type["identifier"]
+        family = model_family(device_type.get("name", ""))
+        if (family is None or family != model_family(identifier) or
+                not identifier.startswith("com.apple.CoreSimulator.SimDeviceType.")):
+            continue
+        for runtime in inventory["runtimes"]:
+            if (not runtime.get("isAvailable") or not runtime["identifier"].startswith(
+                    "com.apple.CoreSimulator.SimRuntime.iOS-") or
+                    not runtime_supported(device_type, runtime)):
+                continue
+            existing = [d for d in inventory["devices"].get(runtime["identifier"], [])
+                        if d.get("isAvailable") and d.get("deviceTypeIdentifier") == identifier]
+            existing.sort(key=lambda d: (d.get("state") != "Booted", d["udid"]))
+            selected = existing[0] if existing else None
+            key = (priorities[family], selected is None,
+                   tuple(-int(n) for n in runtime["version"].split(".")))
+            choices.append((key, device_type, runtime, selected, family))
+    if not choices:
+        raise ValueError("No compatible 13-inch M4/M5 or 12.9-inch iPad Pro (3rd-6th generation) "
+                         "with an available iOS runtime. See simulator-inventory.json and inventory logs; "
+                         "no runtime download or Flutter build was started.")
+    _, device_type, runtime, existing, family = min(choices, key=lambda item: item[0])
+    return device_type, runtime, existing, SIZE if family in ("m4", "m5") else ACCEPTED_SIZES[1]
+
+
+def inventory_snapshot(output):
+    inventory = {}
+    for kind in ("devicetypes", "devices", "runtimes"):
+        inventory[kind] = json.loads(run("xcrun", "simctl", "list", kind, "--json", timeout=30))[kind]
+        print(f"SIMCTL {kind}:\n{json.dumps(inventory[kind], indent=2)}", flush=True)
+    write_json(output / "simulator-inventory.json", inventory)
+    return inventory
+
+
 def prepare(root):
     output, source = paths(root)
     if source.exists() or output.exists():
         raise ValueError("Screenshot working directory already exists; refusing to overwrite it.")
-    # Fail early rather than spend minutes building for the wrong device.
-    types = json.loads(run("xcrun", "simctl", "list", "devicetypes", "--json"))["devicetypes"]
-    if not any(d["identifier"] == DEVICE_TYPE for d in types):
-        raise ValueError("iPad Pro 13-inch (M4) simulator device type is unavailable.")
-    runtime = select_runtime(json.loads(run("xcrun", "simctl", "list", "runtimes", "--json"))["runtimes"])
+    output.mkdir(parents=True)
+    # Persist all inventories even when model selection fails, before building.
+    inventory = inventory_snapshot(output)
+    device_type, runtime, existing, expected = select_device(inventory)
+    identifier = device_type["identifier"]
+    print(f"SELECTED: {device_type['name']} | {identifier} | {runtime['identifier']} | {expected}", flush=True)
     try:
         run("git", "cat-file", "-e", f"{SOURCE_COMMIT}^{{commit}}", cwd=root)
     except subprocess.CalledProcessError:
         run("git", "fetch", "--depth=1", "origin", SOURCE_COMMIT, cwd=root)
     source.mkdir(parents=True)
-    output.mkdir(parents=True)
     # Export only the approved commit, not the workflow checkout's working tree.
     with tempfile.TemporaryDirectory() as temporary:
         archive = Path(temporary) / "source.tar"
@@ -84,16 +160,31 @@ def prepare(root):
             # Entries are checked above, including all link/special file types.
             # Avoid extractall(filter=...), absent in older macOS Python versions.
             bundle.extractall(source)
-    udid = run("xcrun", "simctl", "create", DEVICE_NAME, DEVICE_TYPE, runtime["identifier"]).strip()
-    run("xcrun", "simctl", "boot", udid)
+    udid = existing["udid"] if existing else run(
+        "xcrun", "simctl", "create", "Oynika Screenshots " + device_type["name"],
+        identifier, runtime["identifier"], timeout=30).strip()
+    if not existing or existing.get("state") != "Booted":
+        run("xcrun", "simctl", "boot", udid, timeout=30)
     run("xcrun", "simctl", "bootstatus", udid, "-b", timeout=180)
+    # Verify the actual framebuffer before spending minutes on Flutter build.
+    probe = output / ".resolution-probe.png"
+    run("xcrun", "simctl", "io", udid, "screenshot", "--type=png", str(probe), timeout=30)
+    actual = png_size(probe)
+    probe.unlink()
+    if actual not in (expected, expected[::-1]):
+        raise ValueError(f"Selected simulator framebuffer is {actual}, expected portrait {expected}; "
+                         "no resize or Flutter build will be attempted. See inventory logs.")
+    if actual == expected[::-1]:
+        print("Existing simulator is landscape; rotate to portrait before taking the five captures.", flush=True)
     run("xcrun", "simctl", "ui", udid, "appearance", "light")
     run("xcrun", "simctl", "status_bar", udid, "override", "--time", "9:41",
         "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3",
         "--batteryState", "charged", "--batteryLevel", "100")
     write_json(output / "session.json", {
         "source_commit": SOURCE_COMMIT, "udid": udid, "runtime": runtime["identifier"],
-        "device_type": DEVICE_TYPE, "expected_pixels": SIZE, "mode": "simulator debug",
+        "device_type": identifier, "device_name": device_type["name"],
+        "reused_existing_device": existing is not None,
+        "expected_pixels": expected, "mode": "simulator debug",
         "xcode": run("xcodebuild", "-version").strip(),
         "flutter": run("flutter", "--version").strip(),
     })
@@ -124,11 +215,12 @@ def capture(root, name):
     destination = output / f"{name}.png"
     temporary = output / f".{name}.png"
     run("xcrun", "simctl", "io", state["udid"], "screenshot", "--type=png", str(temporary))
-    if png_size(temporary) != SIZE:
+    expected = tuple(state["expected_pixels"])
+    if expected not in ACCEPTED_SIZES or png_size(temporary) != expected:
         temporary.unlink()
-        raise ValueError("Expected portrait 2064 x 2752. Rotate Simulator to portrait, then retry.")
+        raise ValueError(f"Expected portrait {expected}. Rotate Simulator to portrait, then retry.")
     temporary.replace(destination)
-    print(f"Saved {destination} ({SIZE[0]} x {SIZE[1]})")
+    print(f"Saved {destination} ({expected[0]} x {expected[1]})")
 
 
 def finish(root):
@@ -195,7 +287,11 @@ def session(root):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-        subprocess.run(["xcrun", "simctl", "shutdown", state["udid"]], capture_output=True)
+        try:
+            subprocess.run(["xcrun", "simctl", "shutdown", state["udid"]],
+                           capture_output=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            print("Simulator shutdown exceeded 20s; continuing artifact collection.", flush=True)
         # Persist native dependency resolution for this run; it was not locked in the old commit.
         lock = source / "ios/Podfile.lock"
         write_json(output / "result.json", {
