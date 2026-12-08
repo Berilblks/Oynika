@@ -22,8 +22,12 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>NSUserTrackingUsageDescription</key>
+	<string>Your permission allows us to show more relevant ads based on your activity across other companies’ apps and websites.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Ben Kimim? oyununda telefonu eğerek Doğru ve Pas kontrolü yapmak için hareket verileri kullanılır.</string>
+	<key>GADDelayAppMeasurementInit</key>
+	<true/>
 	<key>GADApplicationIdentifier</key>
 	<string>ca-app-pub-8170413007027196~9161134058</string>
 	<key>SKAdNetworkItems</key>

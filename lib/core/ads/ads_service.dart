@@ -20,6 +20,12 @@ abstract interface class AdsBackend {
   Future<InterstitialPlacement?> loadInterstitial(String unit);
 }
 
+/// Optional platform privacy gate; generic/Android backends retain their flow.
+abstract interface class AdsPrivacyBackend {
+  bool get requiresCompletedConsentFlow;
+  Future<String?> privacyRevision();
+}
+
 typedef AdsStatus = ({bool ready, bool privacyOptions, bool busy});
 
 class AdsService {
@@ -76,6 +82,54 @@ class AdsService {
   bool _disposed = false;
   bool _loading = false;
   bool _showing = false;
+  String? _privacyRevision;
+  AdsPrivacyBackend? get _privacyBackend =>
+      _backend is AdsPrivacyBackend ? _backend as AdsPrivacyBackend : null;
+  bool get _strictPrivacy =>
+      _privacyBackend?.requiresCompletedConsentFlow == true;
+  bool get requiresPrivacyRefreshOnResume => _strictPrivacy;
+
+  void suspendPrivacy() {
+    if (!_strictPrivacy || _disposed || _showing || _status.value.busy) return;
+    _invalidatePrivacy();
+  }
+
+  void _invalidatePrivacy() {
+    _generation++;
+    _privacyRevision = null;
+    _interstitial?.dispose();
+    _interstitial = null;
+    _status.value = (
+      ready: false,
+      privacyOptions: _status.value.privacyOptions,
+      busy: false,
+    );
+  }
+
+  Future<void> resumePrivacy() async {
+    if (!_strictPrivacy) {
+      await retryConsent(automatic: true);
+      return;
+    }
+    if (_disposed || _showing || _status.value.busy) return;
+    // A real background return re-gathers UMP before any new ad work.
+    await _refreshConsent();
+  }
+
+  Future<bool> _privacyMatches() async {
+    if (!_strictPrivacy) return true;
+    final generation = _generation;
+    try {
+      final current = await _privacyBackend!.privacyRevision();
+      if (_disposed || generation != _generation) return false;
+      if (current != null && current == _privacyRevision) return true;
+    } catch (_) {
+      /* Fail closed; gameplay does not depend on ads. */
+    }
+    if (!_disposed && generation == _generation) _invalidatePrivacy();
+    return false;
+  }
+
   Future<void>? _startup;
   Future<void>? _initialization;
   InterstitialPlacement? _interstitial;
@@ -131,6 +185,7 @@ class AdsService {
     _showing = true;
     try {
       if (!await _backend.canRequestAds() ||
+          !await _privacyMatches() ||
           !_valid(generation) ||
           !isCurrent()) {
         diagnostics?.set(
@@ -202,13 +257,20 @@ class AdsService {
               'Zaman aşımı; önceki durum sorgulanıyor',
             );
           }
+          if (_strictPrivacy) rethrow;
           // After a startup failure, UMP can still authorize ads using its
           // consent state from a previous session.
         }
       }
       if (_disposed) return false;
       privacyOptions = await _backend.privacyOptionsRequired();
-      if (await _backend.canRequestAds() && !_disposed) {
+      final revision = _strictPrivacy
+          ? await _privacyBackend!.privacyRevision()
+          : null;
+      if (await _backend.canRequestAds() &&
+          !_disposed &&
+          (!_strictPrivacy || revision != null)) {
+        _privacyRevision = revision;
         diagnostics?.set(AdQaField.initialization, 'Başlatılıyor');
         try {
           await (_initialization ??= _backend.initialize().timeout(
@@ -229,6 +291,16 @@ class AdsService {
       success = true;
     } catch (_) {
       // UMP and SDK failures are optional monetization failures.
+      if (_strictPrivacy && !_disposed) {
+        try {
+          // Preserve access to required privacy options even when startup fails.
+          privacyOptions = await _backend.privacyOptionsRequired().timeout(
+            const Duration(seconds: 2),
+          );
+        } catch (_) {
+          /* An unavailable UMP must not block gameplay. */
+        }
+      }
     } finally {
       if (!_disposed && generation == _generation) {
         _status.value = (
@@ -254,13 +326,15 @@ class AdsService {
     }
     _loading = true;
     try {
-      if (!await _backend.canRequestAds() || !_valid(generation)) {
+      if (!await _backend.canRequestAds() ||
+          !await _privacyMatches() ||
+          !_valid(generation)) {
         diagnostics?.set(AdQaField.load, 'UMP reklam isteğine izin vermedi');
         return;
       }
       diagnostics?.set(AdQaField.load, 'Yükleniyor');
       final ad = await _backend.loadInterstitial(_interstitialUnit!);
-      if (_valid(generation)) {
+      if (_valid(generation) && await _privacyMatches() && _valid(generation)) {
         _interstitial = ad;
         _loadedAt = _now;
         diagnostics?.set(AdQaField.load, ad == null ? 'Yüklenemedi' : 'Hazır');
@@ -370,14 +444,16 @@ class AdsService {
     bool Function() isCurrent,
     VoidCallback leave,
   ) async {
+    final generation = _generation;
     var attempted = false;
     diagnostics?.set(AdQaField.show, 'Gösterim istendi');
     diagnostics?.set(AdQaField.load, 'Hazır reklam tüketildi');
     try {
       if (!_intervalReady ||
           !await _backend.canRequestAds() ||
+          !await _privacyMatches() ||
           _disposed ||
-          !_status.value.ready ||
+          !_valid(generation) ||
           !isCurrent()) {
         diagnostics?.set(
           AdQaField.show,

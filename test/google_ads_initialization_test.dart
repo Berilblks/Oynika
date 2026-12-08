@@ -15,6 +15,9 @@ class _Backend extends GoogleAdsBackend {
 
   @override
   bool get isIOS => ios;
+
+  @override
+  Future<bool> canRequestAds() async => true;
 }
 
 void main() {
@@ -76,6 +79,23 @@ void main() {
       'MobileAds#initialize',
     ]);
   });
+
+  test(
+    'Successful SDK initialization is not repeated after consent refresh',
+    () async {
+      final backend = _Backend(true);
+      await backend.initialize();
+      await backend.initialize();
+      expect(
+        calls.where((call) => call.method == 'MobileAds#initialize'),
+        hasLength(1),
+      );
+      expect(
+        calls.where((call) => call.method == 'MobileAds#setSameAppKeyEnabled'),
+        hasLength(2),
+      );
+    },
+  );
 
   test(
     'failed privacy configuration blocks SDK initialization and can retry',

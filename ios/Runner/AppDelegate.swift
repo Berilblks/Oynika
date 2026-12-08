@@ -1,3 +1,4 @@
+import AppTrackingTransparency
 import Flutter
 import UIKit
 
@@ -13,12 +14,45 @@ func whoLandscapeUpSign(for orientation: UIInterfaceOrientation) -> Double? {
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
+  private var adsPrivacySnapshot: NSDictionary?
+  private var adsPrivacyRevision = 0
+
+  private func adsPrivacyState() -> String {
+    let status: String
+    switch ATTrackingManager.trackingAuthorizationStatus {
+    case .authorized: status = "authorized"
+    case .denied: status = "denied"
+    case .restricted: status = "restricted"
+    case .notDetermined: status = "notDetermined"
+    @unknown default: status = "unknown"
+    }
+    // Never return consent strings or device identifiers to Dart/logs.
+    let signals = UserDefaults.standard.dictionaryRepresentation().filter {
+      $0.key.hasPrefix("IABTCF_") || $0.key.hasPrefix("IABGPP_") ||
+      $0.key.hasPrefix("IABUSPrivacy_")
+    }
+    let snapshot: NSDictionary = ["att": status, "signals": signals]
+    if adsPrivacySnapshot.map({ !snapshot.isEqual($0) }) ?? true {
+      adsPrivacyRevision += 1
+      adsPrivacySnapshot = snapshot
+    }
+    return "\(status):\(adsPrivacyRevision)"
+  }
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
     if let controller = window?.rootViewController as? FlutterViewController {
+      FlutterMethodChannel(name: "oynika/ads_privacy", binaryMessenger: controller.binaryMessenger)
+        .setMethodCallHandler { [weak self] call, result in
+          guard call.method == "snapshot" else {
+            result(FlutterMethodNotImplemented)
+            return
+          }
+          result(self?.adsPrivacyState())
+        }
       FlutterMethodChannel(name: "oynika/device_profile", binaryMessenger: controller.binaryMessenger)
         .setMethodCallHandler { call, result in
           guard call.method == "isTablet" else {

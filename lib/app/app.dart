@@ -20,6 +20,7 @@ class _OynikaAppState extends ConsumerState<OynikaApp>
     with WidgetsBindingObserver {
   bool _launchFinished = false;
   bool _adsStarted = false;
+  bool _adsBackgrounded = false;
 
   @override
   void initState() {
@@ -32,7 +33,7 @@ class _OynikaAppState extends ConsumerState<OynikaApp>
       _adsStarted = true;
       unawaited(ref.read(adsServiceProvider).start());
     } else if (resumed) {
-      unawaited(ref.read(adsServiceProvider).retryConsent(automatic: true));
+      unawaited(ref.read(adsServiceProvider).resumePrivacy());
     }
   }
 
@@ -44,8 +45,19 @@ class _OynikaAppState extends ConsumerState<OynikaApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_launchFinished && state == AppLifecycleState.resumed) {
-      _startAds(resumed: true);
+    if (!_launchFinished) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _adsBackgrounded = true;
+      ref.read(adsServiceProvider).suspendPrivacy();
+    }
+    if (state == AppLifecycleState.resumed) {
+      if (!_adsStarted ||
+          _adsBackgrounded ||
+          !ref.read(adsServiceProvider).requiresPrivacyRefreshOnResume) {
+        _startAds(resumed: _adsStarted);
+      }
+      _adsBackgrounded = false;
     }
   }
 

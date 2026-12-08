@@ -8,9 +8,12 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'ad_units.dart';
 import 'ads_service.dart';
 import 'ads_diagnostics.dart';
+import 'ios_tracking_consent.dart';
 
 final adsServiceProvider = Provider<AdsService>((ref) {
-  const testDevices = String.fromEnvironment('OYNIKA_ADMOB_TEST_DEVICE_IDS');
+  const testDevices = kReleaseMode
+      ? ''
+      : String.fromEnvironment('OYNIKA_ADMOB_TEST_DEVICE_IDS');
   final qa = ref.watch(adsQaEnabledProvider);
   final diagnostics = qa ? AdsDiagnostics() : null;
   if (diagnostics != null) ref.onDispose(diagnostics.dispose);
@@ -53,16 +56,39 @@ void _logAdQa(String message) {
   if (kDebugMode) debugPrint('OynikaAds: $message');
 }
 
-class GoogleAdsBackend implements AdsBackend {
+class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
   GoogleAdsBackend(this.testDevices, {this.diagnostics});
   final AdsDiagnostics? diagnostics;
   final List<String> testDevices;
+  final _tracking = IosTrackingConsent();
+  bool _consentFlowComplete = false;
+  Future<void>? _sdkInitialization;
+  @override
+  bool get requiresCompletedConsentFlow => isIOS;
+  @override
+  Future<String?> privacyRevision() async {
+    if (!isIOS) return 'android';
+    final snapshot = await _tracking.snapshot();
+    diagnostics?.set(
+      AdQaField.tracking,
+      snapshot?.split(':').first ?? 'unknown',
+    );
+    return _consentFlowComplete &&
+            snapshot != null &&
+            snapshot.startsWith('authorized:')
+        ? snapshot
+        : null;
+  }
+
+  @visibleForTesting
+  AdRequest get adRequest => const AdRequest();
 
   @visibleForTesting
   bool get isIOS => Platform.isIOS;
 
   @override
   Future<void> updateConsent() {
+    _consentFlowComplete = false;
     const forceEea = kDebugMode && bool.fromEnvironment('OYNIKA_UMP_DEBUG_EEA');
     final result = Completer<void>();
     _logAdQa('UMP update started (EEA override: $forceEea)');
@@ -94,16 +120,18 @@ class GoogleAdsBackend implements AdsBackend {
   }
 
   @override
-  Future<void> showConsentIfRequired() =>
-      ConsentForm.loadAndShowConsentFormIfRequired((error) {
-        if (error != null) {
-          final safe = safeAdError('UMP', error.errorCode, error.message);
-          _logAdQa('UMP startup form failed: $safe');
-          diagnostics?.event('UMP formu tamamlanamadı — $safe');
-          throw error;
-        }
-        _logAdQa('UMP startup form flow completed');
-      });
+  Future<void> showConsentIfRequired() async {
+    await ConsentForm.loadAndShowConsentFormIfRequired((error) {
+      if (error != null) {
+        final safe = safeAdError('UMP', error.errorCode, error.message);
+        _logAdQa('UMP startup form failed: $safe');
+        diagnostics?.event('UMP formu tamamlanamadı — $safe');
+        throw error;
+      }
+      _logAdQa('UMP startup form flow completed');
+    });
+    _consentFlowComplete = true;
+  }
 
   @override
   Future<bool> privacyOptionsRequired() async {
@@ -125,28 +153,34 @@ class GoogleAdsBackend implements AdsBackend {
   }
 
   @override
-  Future<void> showPrivacyOptions() =>
-      ConsentForm.showPrivacyOptionsForm((error) {
-        if (error != null) {
-          final safe = safeAdError('UMP', error.errorCode, error.message);
-          _logAdQa('UMP privacy form failed: $safe');
-          diagnostics?.event('Gizlilik formu tamamlanamadı — $safe');
-          throw error;
-        }
-        _logAdQa('UMP privacy form completed');
-      });
+  Future<void> showPrivacyOptions() async {
+    _consentFlowComplete = false;
+    await ConsentForm.showPrivacyOptionsForm((error) {
+      if (error != null) {
+        final safe = safeAdError('UMP', error.errorCode, error.message);
+        _logAdQa('UMP privacy form failed: $safe');
+        diagnostics?.event('Gizlilik formu tamamlanamadı — $safe');
+        throw error;
+      }
+      _logAdQa('UMP privacy form completed');
+    });
+    _consentFlowComplete = true;
+  }
 
   @override
   Future<bool> canRequestAds() async {
     final allowed = await ConsentInformation.instance.canRequestAds();
     _logAdQa('UMP canRequestAds(): $allowed');
     diagnostics?.set(AdQaField.canRequest, '$allowed');
-    return allowed;
+    return allowed && (!isIOS || await privacyRevision() != null);
   }
 
   @override
   Future<void> initialize() async {
     if (isIOS) {
+      if (!await canRequestAds()) {
+        throw StateError('iOS consent flow or ATT authorization incomplete');
+      }
       try {
         await MobileAds.instance.setSameAppKeyEnabled(false);
       } catch (_) {
@@ -157,23 +191,30 @@ class GoogleAdsBackend implements AdsBackend {
         rethrow;
       }
     }
-    if (testDevices.isNotEmpty) {
+    if (!kReleaseMode && testDevices.isNotEmpty) {
       await MobileAds.instance.updateRequestConfiguration(
         RequestConfiguration(testDeviceIds: testDevices),
       );
     }
-    await MobileAds.instance.initialize();
+    final pending = _sdkInitialization ??= MobileAds.instance
+        .initialize()
+        .then<void>((_) {});
+    try {
+      await pending;
+    } catch (_) {
+      if (identical(_sdkInitialization, pending)) _sdkInitialization = null;
+      rethrow;
+    }
   }
 
   @override
   Future<InterstitialPlacement?> loadInterstitial(String unit) async {
+    if (!await canRequestAds()) return null;
     final result = Completer<InterstitialPlacement?>();
     try {
       await InterstitialAd.load(
         adUnitId: unit,
-        request: Platform.isIOS
-            ? const AdRequest(nonPersonalizedAds: true)
-            : const AdRequest(),
+        request: adRequest,
         adLoadCallback: InterstitialAdLoadCallback(
           onAdLoaded: (ad) {
             _logAdQa('Interstitial loaded');

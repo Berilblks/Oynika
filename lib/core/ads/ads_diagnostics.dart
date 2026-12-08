@@ -11,6 +11,7 @@ enum AdQaField {
   consent('ConsentStatus'),
   privacyOptions('PrivacyOptionsRequirementStatus'),
   canRequest('canRequestAds'),
+  tracking('iOS ATT durumu'),
   initialization('Mobile Ads SDK'),
   load('Interstitial yükleme'),
   loadError('Son yükleme hatası'),
