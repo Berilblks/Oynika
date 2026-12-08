@@ -54,6 +54,9 @@ class _UndercoverDistributionScreenState
     if (state != AppLifecycleState.resumed) _hide();
   }
 
+  @override
+  void didChangeMetrics() => _hide();
+
   void _hide() {
     if (_visibleSecret != null) setState(() => _visibleSecret = null);
   }

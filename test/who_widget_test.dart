@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:oynika/core/utils/app_orientation.dart';
+import 'package:oynika/features/games/who_am_i/presentation/who_orientation_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oynika/app/theme/app_theme.dart';
@@ -20,7 +22,11 @@ Future<ProviderContainer> open(
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-  final c = ProviderContainer();
+  final c = ProviderContainer(
+    overrides: [
+      whoOrientationProvider.overrideWithValue(AppOrientation((_) async {})),
+    ],
+  );
   addTearDown(c.dispose);
   await tester.pumpWidget(
     UncontrolledProviderScope(

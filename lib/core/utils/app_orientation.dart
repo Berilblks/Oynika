@@ -1,13 +1,29 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
+import 'device_profile.dart';
 
 typedef OrientationWriter = Future<void> Function(List<DeviceOrientation>);
 
 /// Serializes native requests. A released/older route cannot rotate a newer one.
 class AppOrientation {
-  AppOrientation(this._write);
+  AppOrientation(
+    this._write, {
+    DeviceProfile device = const DeviceProfile(DeviceKind.phone),
+    this.requestTimeout = const Duration(seconds: 3),
+  }) : _device = device;
   static final instance = AppOrientation(SystemChrome.setPreferredOrientations);
   final OrientationWriter _write;
+  DeviceProfile _device;
+  DeviceProfile get device => _device;
+  final Duration requestTimeout;
+
+  /// Called once at launch; window resizes never reclassify the physical device.
+  Future<void> initialize(DeviceProfile device) async {
+    _device = device;
+    await restoreDefault();
+  }
+
+  Future<bool> restoreDefault() => _request(false);
   Future<void> _tail = Future.value();
   int _revision = 0, _ownerSequence = 0;
   int? _owner;
@@ -18,7 +34,8 @@ class AppOrientation {
     return OrientationLease._(this, id);
   }
 
-  Future<bool> portrait() => _request(false);
+  /// Legacy API: restores the device default (portrait on phones, free on tablets).
+  Future<bool> portrait() => restoreDefault();
 
   Future<bool> _request(bool landscape) {
     final revision = ++_revision;
@@ -32,11 +49,13 @@ class AppOrientation {
         await _write(
           landscape
               ? [
-                DeviceOrientation.landscapeLeft,
-                DeviceOrientation.landscapeRight,
-              ]
+                  DeviceOrientation.landscapeLeft,
+                  DeviceOrientation.landscapeRight,
+                ]
+              : _device.isTablet
+              ? []
               : [DeviceOrientation.portraitUp],
-        );
+        ).timeout(requestTimeout);
         result.complete(revision == _revision);
       } catch (error, stack) {
         result.completeError(error, stack);

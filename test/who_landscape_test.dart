@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oynika/core/utils/app_orientation.dart';
+import 'package:oynika/core/utils/device_profile.dart';
 import 'package:oynika/app/theme/app_theme.dart';
 import 'package:oynika/features/games/who_am_i/application/who_controller.dart';
 import 'package:oynika/features/games/who_am_i/application/who_deck_provider.dart';
@@ -170,6 +171,84 @@ void main() {
     );
     expect(c.read(whoSessionProvider)!.card, isNull);
   });
+
+  testWidgets(
+    'Ignored OS rotation offers explicit touch canvas after bounded wait',
+    (t) async {
+      await open(t, AppOrientation((_) async {}));
+      await tap(t, 'Başlamaya Hazırım');
+      await completeCountdown(t);
+      expect(c.read(whoSessionProvider)!.card, isNull);
+      await t.pump(const Duration(seconds: 3));
+      await t.pumpAndSettle();
+      final ready = find.widgetWithText(FilledButton, 'Hazırım');
+      expect(t.widget<FilledButton>(ready).onPressed, isNotNull);
+      expect(
+        c.read(whoSessionProvider)!.remaining,
+        const Duration(seconds: 90),
+      );
+      await tap(t, 'Hazırım');
+      expect(c.read(whoSessionProvider)!.phase, WhoPhase.playing);
+      expect(find.byKey(const ValueKey('who-active-card')), findsOneWidget);
+      expect(find.byType(WhoLandscapeBoard), findsOneWidget);
+      final rotations = t.widgetList<RotatedBox>(find.byType(RotatedBox));
+      expect(rotations.any((w) => w.quarterTurns == 1), isTrue);
+      await t.tap(find.byTooltip('Duraklat'));
+      await t.pumpAndSettle();
+      expect(c.read(whoSessionProvider)!.phase, WhoPhase.paused);
+      expect(find.byKey(const ValueKey('who-active-card')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Tablet exit restores unrestricted policy even in narrow multiwindow',
+    (t) async {
+      final calls = <List<DeviceOrientation>>[];
+      await open(
+        t,
+        AppOrientation((directions) async {
+          calls.add(directions);
+        }, device: const DeviceProfile(DeviceKind.tablet)),
+      );
+      expect(calls.last, isEmpty);
+      await tap(t, 'Başlamaya Hazırım');
+      await completeCountdown(t);
+      t.view.physicalSize = const Size(786, 393);
+      await t.pumpAndSettle();
+      await tap(t, 'Hazırım');
+      final before = c.read(whoSessionProvider)!;
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpAndSettle();
+      expect(calls.last, isEmpty);
+      expect(before.settings.players.first.name, 'Oyuncu 1');
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Failed native landscape request still has a usable bounded fallback',
+    (t) async {
+      await open(
+        t,
+        AppOrientation((directions) async {
+          if (directions.contains(DeviceOrientation.landscapeLeft)) {
+            throw PlatformException(code: 'unsupported-orientation');
+          }
+        }),
+      );
+      await tap(t, 'Başlamaya Hazırım');
+      await completeCountdown(t);
+      expect(c.read(whoSessionProvider)!.card, isNull);
+      await t.pump(const Duration(seconds: 3));
+      await t.pumpAndSettle();
+      await tap(t, 'Dokunmatik Devam Et');
+      expect(c.read(whoSessionProvider)!.phase, WhoPhase.playing);
+      expect(
+        c.read(whoSessionProvider)!.remaining,
+        const Duration(seconds: 90),
+      );
+    },
+  );
 
   for (final dark in [false, true]) {
     for (final size in [

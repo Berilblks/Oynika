@@ -68,6 +68,9 @@ class _UndercoverRoundScreenState extends State<UndercoverRoundScreen>
     if (state != AppLifecycleState.resumed) _closeBallot();
   }
 
+  @override
+  void didChangeMetrics() => _closeBallot();
+
   void _closeBallot() {
     _privacyEpoch++;
     if (!_ballotOpen) return;

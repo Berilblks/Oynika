@@ -33,6 +33,8 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
   bool? _desiredLandscape;
   bool _orientationError = false;
   int _orientationEpoch = 0;
+  Timer? _orientationWait;
+  bool _orientationFallback = false, _manualLandscape = false;
   late final OrientationLease _orientation;
   late final WhoController _controller;
   late final WhoMotionService _motion;
@@ -54,6 +56,7 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
 
   @override
   void dispose() {
+    _orientationWait?.cancel();
     _motion.dispose();
     _orientationEpoch++;
     unawaited(_orientation.close().then<void>((_) {}, onError: (Object _) {}));
@@ -75,7 +78,20 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
     _desiredLandscape = landscape;
     _orientationReady = false;
     _orientationError = false;
+    _orientationFallback = false;
+    _orientationWait?.cancel();
+    if (!landscape) _manualLandscape = false;
     final epoch = ++_orientationEpoch;
+    if (landscape) {
+      // A platform acknowledgment is not proof of a physical/window rotation.
+      // Offer an explicit touch-only canvas if OS or multitasking rejects it.
+      _orientationWait = Timer(const Duration(seconds: 3), () {
+        if (!mounted || epoch != _orientationEpoch) return;
+        if (!_orientationReady || MediaQuery.sizeOf(context).aspectRatio <= 1) {
+          setState(() => _orientationFallback = true);
+        }
+      });
+    }
     unawaited(() async {
       try {
         final applied = await _orientation.setLandscape(landscape);
@@ -92,7 +108,8 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
   void didChangeMetrics() {
     if (!mounted) return;
     final size = View.of(context).physicalSize;
-    if (size.width <= size.height &&
+    if (!_manualLandscape &&
+        size.width <= size.height &&
         ref.read(whoSessionProvider)?.phase == WhoPhase.playing) {
       _resuming = false;
       _controller.pause();
@@ -130,9 +147,9 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
   bool get _canStart {
     final size = MediaQuery.sizeOf(context);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
-    if (!_orientationReady ||
+    if ((!_orientationReady && !_manualLandscape) ||
         _desiredLandscape != true ||
-        size.width <= size.height ||
+        (size.width <= size.height && !_manualLandscape) ||
         (lifecycle != null && lifecycle != AppLifecycleState.resumed)) {
       return false;
     }
@@ -144,7 +161,15 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
   }
 
   void _confirmReady({bool touchOnly = false}) {
-    if (!mounted || _asking || !_canStart) return;
+    if (!mounted || _asking) return;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
+    if (!_canStart) {
+      if (!touchOnly || !_orientationFallback || _desiredLandscape != true) {
+        return;
+      }
+      _manualLandscape = true;
+    }
     final phase = ref.read(whoSessionProvider)?.phase;
     if (phase != WhoPhase.orienting &&
         !(phase == WhoPhase.paused && _resuming)) {
@@ -154,6 +179,7 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
       _stopMotion();
       _useMotion = false;
     }
+    _orientationWait?.cancel();
     _resuming = false;
     if (ref.read(whoSessionProvider)?.phase == WhoPhase.paused) {
       _controller.resume();
@@ -341,6 +367,8 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
                               Text(
                                 _orientationError
                                     ? 'Yatay görünüm hazırlanamadı. Tekrar deneyebilirsin.'
+                                    : _orientationFallback
+                                    ? 'Sistem yönü değiştirmedi. Hazırım ile yatay oyun alanını dokunmatik açabilirsin; cihazını yan tut.'
                                     : !landscape
                                     ? 'Yatay görünüm bekleniyor. Telefonunu yan çevir ve uygulamayı tam ekranda aç.'
                                     : 'Hazırım ile kelime ve süre hemen başlar. Sensör oyun sırasında otomatik hazırlanır.',
@@ -366,13 +394,17 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
                   _controller.pause,
                   icon: Icons.pause_rounded,
                 )
-              else if (_orientationError)
+              else if (_orientationError && !_orientationFallback)
                 _button('Yeniden Dene', () => _syncOrientation(true))
               else
                 _button(
                   'Hazırım',
 
-                  _orientationReady && landscape && _desiredLandscape == true
+                  _orientationFallback
+                      ? () => _confirmReady(touchOnly: true)
+                      : _orientationReady &&
+                            landscape &&
+                            _desiredLandscape == true
                       ? _confirmReady
                       : null,
                   icon: Icons.play_arrow_rounded,
@@ -380,9 +412,9 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
               if (!countdown)
                 TextButton(
                   onPressed:
-                      _orientationReady && landscape
-                          ? () => _confirmReady(touchOnly: true)
-                          : null,
+                      _orientationFallback || (_orientationReady && landscape)
+                      ? () => _confirmReady(touchOnly: true)
+                      : null,
                   child: const Text('Dokunmatik Devam Et'),
                 ),
             ],
@@ -403,8 +435,9 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
     final s = ref.watch(whoSessionProvider)!;
     final controller = ref.read(whoSessionProvider.notifier);
     final deck = ref.watch(whoDeckProvider);
-    final readyDeck =
-        !deck.isLoading && !deck.hasError ? deck.asData?.value : null;
+    final readyDeck = !deck.isLoading && !deck.hasError
+        ? deck.asData?.value
+        : null;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final size = MediaQuery.sizeOf(context);
@@ -412,7 +445,9 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
     if (s.phase == WhoPhase.countdown ||
         s.phase == WhoPhase.orienting ||
         _resuming ||
-        (s.phase == WhoPhase.playing && (!_orientationReady || !landscape))) {
+        (s.phase == WhoPhase.playing &&
+            !_manualLandscape &&
+            (!_orientationReady || !landscape))) {
       return _turningPage(s, landscape);
     }
     if (s.phase == WhoPhase.playing) {
@@ -425,21 +460,23 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
           landscapeGame: true,
           showAppBar: false,
           onBack: () => _confirm(),
-          body: WhoLandscapeBoard(
-            session: s,
-            motionDiagnostics:
-                whoMotionDebugEnabled ? _motion.diagnostics : null,
-            onResetMotion: _startMotion,
-            onExit: () => _confirm(),
-            onPause: _controller.pause,
-            onCorrect:
-                _asking || s.feedback != null
-                    ? null
-                    : () => _answer(s.card!.id, WhoOutcome.correct),
-            onPass:
-                _asking || s.feedback != null
-                    ? null
-                    : () => _answer(s.card!.id, WhoOutcome.pass),
+          body: RotatedBox(
+            quarterTurns: _manualLandscape && !landscape ? 1 : 0,
+            child: WhoLandscapeBoard(
+              session: s,
+              motionDiagnostics: whoMotionDebugEnabled
+                  ? _motion.diagnostics
+                  : null,
+              onResetMotion: _startMotion,
+              onExit: () => _confirm(),
+              onPause: _controller.pause,
+              onCorrect: _asking || s.feedback != null
+                  ? null
+                  : () => _answer(s.card!.id, WhoOutcome.correct),
+              onPass: _asking || s.feedback != null
+                  ? null
+                  : () => _answer(s.card!.id, WhoOutcome.pass),
+            ),
           ),
         ),
       );
@@ -518,9 +555,9 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
           readyDeck == null
               ? null
               : () => controller.beginCountdown(
-                readyDeck,
-                expectedSettings: s.settings,
-              ),
+                  readyDeck,
+                  expectedSettings: s.settings,
+                ),
           icon: Icons.play_arrow_rounded,
         );
       case WhoPhase.winner:

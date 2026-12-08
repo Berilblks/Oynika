@@ -9,6 +9,22 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "oynika/device_profile")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "isTablet") {
+                    // Full display metrics, not Configuration of a split-screen window.
+                    val metrics = android.util.DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    windowManager.defaultDisplay.getRealMetrics(metrics)
+                    val shortestPixels = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        val bounds = windowManager.maximumWindowMetrics.bounds
+                        minOf(bounds.width(), bounds.height())
+                    } else {
+                        minOf(metrics.widthPixels, metrics.heightPixels)
+                    }
+                    result.success(shortestPixels / metrics.density >= 600f)
+                } else result.notImplemented()
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "oynika/who_motion")
             .setMethodCallHandler { call, result ->
                 if (call.method == "landscapeUpSign") {

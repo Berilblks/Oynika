@@ -19,6 +19,14 @@ func whoLandscapeUpSign(for orientation: UIInterfaceOrientation) -> Double? {
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
     if let controller = window?.rootViewController as? FlutterViewController {
+      FlutterMethodChannel(name: "oynika/device_profile", binaryMessenger: controller.binaryMessenger)
+        .setMethodCallHandler { call, result in
+          guard call.method == "isTablet" else {
+            result(FlutterMethodNotImplemented)
+            return
+          }
+          result(UIDevice.current.userInterfaceIdiom == .pad)
+        }
       FlutterMethodChannel(name: "oynika/who_motion", binaryMessenger: controller.binaryMessenger)
         .setMethodCallHandler { [weak controller] call, result in
           guard call.method == "landscapeUpSign" else {
