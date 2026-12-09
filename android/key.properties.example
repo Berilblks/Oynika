@@ -1,0 +1,8 @@
+# Copy to android/key.properties (ignored by Git).
+# Fill in locally. Never commit passwords or a real keystore.
+# storeFile is relative to android/, or an absolute path.
+# Use forward slashes on Windows, e.g. C:/private/oynika-upload.jks.
+storeFile=app/upload-keystore.jks
+storePassword=
+keyAlias=upload
+keyPassword=

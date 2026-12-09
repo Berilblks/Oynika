@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -33,7 +34,89 @@ def inventory(models=("m4",), available=True):
 
 class CaptureTests(unittest.TestCase):
     def test_expected_source(self):
-        self.assertEqual(capture.SOURCE_COMMIT, "8eba67423fe6d95bd666917f7f71f76bfe0a5c9b")
+        # The former fixed-source check now guards against any historical pin.
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / "codemagic.yaml").read_text()
+        helper = Path(capture.__file__).read_text()
+        self.assertIn('--source-commit "${CM_COMMIT:', workflow)
+        self.assertNotIn("8eba674", workflow + helper)
+        self.assertNotIn("SOURCE_COMMIT =", helper)
+
+    def test_source_requires_full_sha_without_fallback(self):
+        for value in (None, "", "main", "8654269", "z" * 40, " " + "a" * 40):
+            with self.subTest(value=value), patch.object(capture, "run") as commands:
+                with self.assertRaisesRegex(ValueError, "40-character"):
+                    capture.resolve_source_commit(Path("."), value)
+                commands.assert_not_called()
+
+    def test_source_mismatch_stops_without_fetch(self):
+        with patch.object(capture, "run", return_value="b" * 40 + "\n") as commands:
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                capture.resolve_source_commit(Path("."), "a" * 40)
+            self.assertEqual(commands.call_count, 1)
+            self.assertEqual(commands.call_args.args[:3], ("git", "rev-parse", "--verify"))
+
+    def test_source_checkout_error_does_not_fallback(self):
+        with patch.object(capture, "run", side_effect=subprocess.CalledProcessError(128, "git")) as commands:
+            with self.assertRaises(subprocess.CalledProcessError):
+                capture.resolve_source_commit(Path("."), "a" * 40)
+            self.assertEqual(commands.call_count, 1)
+
+    def test_real_git_selected_commit_and_archive_ignore_dirty_tree(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            capture.run("git", "init", cwd=root)
+            capture.run("git", "config", "user.name", "Screenshot Test", cwd=root)
+            capture.run("git", "config", "user.email", "test@example.invalid", cwd=root)
+            source = root / "screen.txt"
+            source.write_text("first revision")
+            capture.run("git", "add", "screen.txt", cwd=root)
+            capture.run("git", "commit", "-m", "first", cwd=root)
+            first = capture.run("git", "rev-parse", "HEAD", cwd=root).strip()
+            source.write_text("selected revision")
+            capture.run("git", "add", "screen.txt", cwd=root)
+            capture.run("git", "commit", "-m", "selected", cwd=root)
+            selected = capture.run("git", "rev-parse", "HEAD", cwd=root).strip()
+            self.assertNotEqual(selected, first)
+            self.assertEqual(capture.resolve_source_commit(root, selected), selected)
+            with self.assertRaises(ValueError):
+                capture.resolve_source_commit(root, first)
+            source.write_text("uncommitted change")
+            (root / "local-secret.txt").write_text("fixture only")
+            archive = root / "source.zip"
+            capture.run("git", "archive", "--format=zip", f"--output={archive}", selected, cwd=root)
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertEqual(bundle.read("screen.txt"), b"selected revision")
+                self.assertNotIn("local-secret.txt", bundle.namelist())
+
+    def test_prepare_exports_and_records_selected_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            capture.run("git", "init", cwd=root)
+            capture.run("git", "config", "user.name", "Screenshot Test", cwd=root)
+            capture.run("git", "config", "user.email", "test@example.invalid", cwd=root)
+            (root / "screen.txt").write_text("selected app")
+            capture.run("git", "add", "screen.txt", cwd=root)
+            capture.run("git", "commit", "-m", "selected", cwd=root)
+            selected = capture.run("git", "rev-parse", "HEAD", cwd=root).strip()
+            (root / "screen.txt").write_text("dirty app")
+            real_run = capture.run
+
+            def native_stub(*args, **kwargs):
+                if args[0] == "git":
+                    return real_run(*args, **kwargs)
+                if args[:3] == ("xcrun", "simctl", "create"):
+                    return "simulator-udid\n"
+                if "screenshot" in args:
+                    png_header(Path(args[-1]))
+                return "stub native tool\n"
+
+            with patch.object(capture, "inventory_snapshot", return_value=inventory()):
+                with patch.object(capture, "run", side_effect=native_stub):
+                    capture.prepare(root, selected)
+            output, source = capture.paths(root)
+            self.assertEqual((source / "screen.txt").read_text(), "selected app")
+            self.assertEqual(json.loads((output / "session.json").read_text())["source_commit"], selected)
 
     def test_native_portrait_dimensions(self):
         with tempfile.TemporaryDirectory() as d:

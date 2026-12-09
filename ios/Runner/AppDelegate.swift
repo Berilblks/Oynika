@@ -12,6 +12,18 @@ func whoLandscapeUpSign(for orientation: UIInterfaceOrientation) -> Double? {
   }
 }
 
+// Read only this app's persistent domain, never the global/managed/registration
+// search domains included by dictionaryRepresentation(). UMP writes its IAB
+// preferences into this same app sandbox. Keep every key in these consent
+// namespaces: GPP section and TCF publisher keys can vary by region/version.
+func adsConsentSignals(defaults: UserDefaults, applicationID: String) -> NSDictionary {
+  let appPreferences = defaults.persistentDomain(forName: applicationID) ?? [:]
+  return appPreferences.filter {
+    $0.key.hasPrefix("IABTCF_") || $0.key.hasPrefix("IABGPP_") ||
+    $0.key.hasPrefix("IABUSPrivacy_")
+  } as NSDictionary
+}
+
 @main
 @objc class AppDelegate: FlutterAppDelegate {
   private var adsPrivacySnapshot: NSDictionary?
@@ -27,10 +39,8 @@ func whoLandscapeUpSign(for orientation: UIInterfaceOrientation) -> Double? {
     @unknown default: status = "unknown"
     }
     // Never return consent strings or device identifiers to Dart/logs.
-    let signals = UserDefaults.standard.dictionaryRepresentation().filter {
-      $0.key.hasPrefix("IABTCF_") || $0.key.hasPrefix("IABGPP_") ||
-      $0.key.hasPrefix("IABUSPrivacy_")
-    }
+    guard let applicationID = Bundle.main.bundleIdentifier else { return "unknown:0" }
+    let signals = adsConsentSignals(defaults: .standard, applicationID: applicationID)
     let snapshot: NSDictionary = ["att": status, "signals": signals]
     if adsPrivacySnapshot.map({ !snapshot.isEqual($0) }) ?? true {
       adsPrivacyRevision += 1

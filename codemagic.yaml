@@ -11,8 +11,10 @@ workflows:
       cocoapods: default
     scripts:
       - name: Log simulator inventory and prepare compatible iPad
-        script: python3 tool/ipad_screenshots.py prepare --root "$CM_BUILD_DIR"
-      - name: Build simulator app from 8eba674 (no IPA, no upload)
+        script: |
+          set -euo pipefail
+          python3 tool/ipad_screenshots.py prepare --root "$CM_BUILD_DIR" --source-commit "${CM_COMMIT:?Select a checkout commit}"
+      - name: Build simulator app from selected checkout commit (no IPA, no upload)
         script: |
           set -euo pipefail
           unset DART_DEFINES FLUTTER_BUILD_ARGS

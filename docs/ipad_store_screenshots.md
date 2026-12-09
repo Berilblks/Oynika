@@ -9,10 +9,14 @@ YAML'a taşımayın; screenshot için YAML workflow'unu ayrı seçin. Hesabın a
 aynı app kaydında sunmuyorsa aynı GitHub reposuna bağlı ayrı Codemagic app kaydı
 kullanın; mevcut production kaydının yapılandırma türünü değiştirmeyin.
 
-Uygulama kaynakları tam olarak
-`8eba67423fe6d95bd666917f7f71f76bfe0a5c9b` commit'inden `git archive` ile
-`build/ipad-screenshot-source/` dizinine alınır. Yeni workflow commit'indeki
-uygulama dosyaları derlenmez. Versiyon `1.0.0+6` kalır. Flutter 3.38.10,
+Uygulama kaynakları Codemagic'te **seçilen checkout commit'inden** `git archive`
+ile `build/ipad-screenshot-source/` dizinine alınır. `CM_COMMIT` tam 40 karakterli
+SHA olarak `--source-commit` ile geçirilir ve gerçek checkout `HEAD` ile eşleşmesi
+zorunludur. Eksik/kısa SHA veya farklı checkout durumunda işlem durur; geçmiş
+sürüme dönüş, otomatik fetch veya eski Build 6 pin'i yoktur. Değiştirilmiş,
+izlenmeyen ve ignored yerel dosyalar archive'a katılmaz. Aynı commit tekrar
+seçilerek kaynaklar yeniden üretilebilir; `session.json` ve `result.json` bu SHA'yı
+kaydeder. Versiyon bu çalışma için `1.0.0+6` kalır. Flutter 3.38.10,
 Xcode 26.6 ve M2 macOS builder seçilidir. Xcode sürümü ilgili hesapta yoksa
 başlatmadan önce uygun makine imajı kontrol edilmelidir; otomatik Xcode/runtime
 indirme yapılmaz.
@@ -35,16 +39,23 @@ erken durulur; runtime indirme veya Flutter build başlatılmaz.
 
 **Bu dosya hazırlanırken Codemagic/Mac/Simulator çalıştırılmadı.** Windows kontrolleri
 gerçek iPad görüntüsünün, VNC bağlantısının veya native build'in başarılı olduğunu
-kanıtlamaz. Tam source commit sabit olsa da bu commit'te iOS Podfile.lock yoktur:
-native SDK çözümlemesi Build 6 ile bire bir aynı olacağı garantisi vermez. Çözülen
+kanıtlamaz. Kaynak SHA sabitlenmiş olsa da seçilen commit'te iOS Podfile.lock yoksa
+native SDK çözümlemesinin başka bir çalışmayla bire bir aynı olacağı garanti edilmez. Çözülen
 Podfile.lock sonuç JSON'una eklenir. Bu bir simulator debug çekimidir; release IPA'nın
 yeniden üretilmesi değildir. Mevcut UI kodu ve asset'ler değiştirilmez.
 
 ## Onaydan sonra Codemagic'te başlatma
 
+Önce onaylı güncel değişikliklerin GitHub'a gönderilmiş olması gerekir. Bu görevde
+commit/push veya Codemagic çalıştırılmadı. Build başlatırken doğru branch ve güncel
+tam commit'i seçin; logdaki `Selected source ready` SHA'sını seçiminizle karşılaştırın.
+Başka bir eski kaynak için otomatik fallback yoktur. Terminalden `prepare` kullanımı
+da `--source-commit <tam-SHA>` veya geçerli `CM_COMMIT` gerektirir. Workflow'u yerel
+henüz commit edilmemiş düzeltmelerin ekranını alıyormuş gibi değerlendirmeyin.
+
 1. Bu workflow ve yardımcı dosyalar onayla commit/push edildikten sonra onları içeren
-   branch/commit'i seçin. **Workflow için eski 8eba674'ü seçmeyin:** o commit'te bu
-   workflow yoktur; workflow zaten uygulamayı eski commit'ten ayrıca çıkarır.
+   güncel branch/commit'i seçin. Workflow o checkout'un tam SHA'sını doğrular ve
+   yalnızca aynı commit'teki uygulamayı çıkarır; eski sürümü kendiliğinden seçmez.
 2. Ayrı `ipad-store-screenshots` workflow'unu seçin. Production workflow'unu seçmeyin.
 3. Store publishing veya Apple API key bağlantısı eklemeyin. Production environment
    secret gruplarını bu workflow'a bağlamayın. QA/test/EEA dart-define eklemeyin.

@@ -14,7 +14,6 @@ import tempfile
 import time
 import zipfile
 
-SOURCE_COMMIT = "8eba67423fe6d95bd666917f7f71f76bfe0a5c9b"
 SHOTS = ("01-home", "02-tabu", "03-charades", "04-undercover", "05-who-am-i")
 SIZE = (2064, 2752)
 ACCEPTED_SIZES = (SIZE, (2048, 2732))
@@ -132,7 +131,20 @@ def inventory_snapshot(output):
     return inventory
 
 
-def prepare(root):
+def resolve_source_commit(root, expected_commit):
+    """Require an explicit full checkout SHA; never fetch or fall back to old code."""
+    if not expected_commit or not re.fullmatch(r"[0-9a-fA-F]{40}", expected_commit):
+        raise ValueError("A full 40-character source commit is required (--source-commit or CM_COMMIT). "
+                         "Select the intended commit in Codemagic; no historical fallback is allowed.")
+    expected_commit = expected_commit.lower()
+    actual = run("git", "rev-parse", "--verify", "HEAD^{commit}", cwd=root).strip().lower()
+    if actual != expected_commit:
+        raise ValueError(f"Source commit mismatch: selected {expected_commit}, checkout {actual}. "
+                         "Refusing to capture a different revision; no fetch/fallback will be attempted.")
+    return actual
+
+
+def prepare(root, source_commit=None):
     output, source = paths(root)
     if source.exists() or output.exists():
         raise ValueError("Screenshot working directory already exists; refusing to overwrite it.")
@@ -142,15 +154,12 @@ def prepare(root):
     device_type, runtime, existing, expected = select_device(inventory)
     identifier = device_type["identifier"]
     print(f"SELECTED: {device_type['name']} | {identifier} | {runtime['identifier']} | {expected}", flush=True)
-    try:
-        run("git", "cat-file", "-e", f"{SOURCE_COMMIT}^{{commit}}", cwd=root)
-    except subprocess.CalledProcessError:
-        run("git", "fetch", "--depth=1", "origin", SOURCE_COMMIT, cwd=root)
+    source_commit = resolve_source_commit(root, source_commit or os.environ.get("CM_COMMIT"))
     source.mkdir(parents=True)
-    # Export only the approved commit, not the workflow checkout's working tree.
+    # Export the selected immutable checkout commit, never uncommitted/ignored files.
     with tempfile.TemporaryDirectory() as temporary:
         archive = Path(temporary) / "source.tar"
-        run("git", "archive", "--format=tar", f"--output={archive}", SOURCE_COMMIT, cwd=root)
+        run("git", "archive", "--format=tar", f"--output={archive}", source_commit, cwd=root)
         with tarfile.open(archive) as bundle:
             for member in bundle.getmembers():
                 destination = (source / member.name).resolve()
@@ -181,14 +190,14 @@ def prepare(root):
         "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3",
         "--batteryState", "charged", "--batteryLevel", "100")
     write_json(output / "session.json", {
-        "source_commit": SOURCE_COMMIT, "udid": udid, "runtime": runtime["identifier"],
+        "source_commit": source_commit, "udid": udid, "runtime": runtime["identifier"],
         "device_type": identifier, "device_name": device_type["name"],
         "reused_existing_device": existing is not None,
         "expected_pixels": expected, "mode": "simulator debug",
         "xcode": run("xcodebuild", "-version").strip(),
         "flutter": run("flutter", "--version").strip(),
     })
-    print(f"Pinned source ready: {SOURCE_COMMIT}; simulator: {udid}", flush=True)
+    print(f"Selected source ready: {source_commit}; simulator: {udid}", flush=True)
 
 
 def desktop_helpers(root):
@@ -241,6 +250,7 @@ def package(output):
 def session(root):
     output, source = paths(root)
     state = json.loads((output / "session.json").read_text())
+    resolve_source_commit(root, state["source_commit"])
     app = source / "build/ios/iphonesimulator/Runner.app"
     if not app.is_dir():
         raise ValueError("Simulator .app is missing")
@@ -292,10 +302,10 @@ def session(root):
                            capture_output=True, timeout=20)
         except subprocess.TimeoutExpired:
             print("Simulator shutdown exceeded 20s; continuing artifact collection.", flush=True)
-        # Persist native dependency resolution for this run; it was not locked in the old commit.
+        # Persist native dependency resolution, which is not pinned by the Dart lockfile.
         lock = source / "ios/Podfile.lock"
         write_json(output / "result.json", {
-            "result": outcome, "source_commit": SOURCE_COMMIT,
+            "result": outcome, "source_commit": state["source_commit"],
             "captured": [name for name in SHOTS if (output / f"{name}.png").exists()],
             "podfile_lock": lock.read_text() if lock.exists() else None,
             "note": "Simulator capture only; no signing, IPA, TestFlight or App Store upload.",
@@ -308,6 +318,7 @@ def main():
     parser.add_argument("action", choices=("prepare", "session", "capture", "finish"))
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--name", choices=SHOTS)
+    parser.add_argument("--source-commit", help="Full selected checkout SHA; prepare only, defaults to CM_COMMIT")
     args = parser.parse_args()
     if platform.system() != "Darwin":
         parser.error("Execution requires the Codemagic macOS builder; Windows is for static checks only.")
@@ -315,6 +326,8 @@ def main():
         if not args.name:
             parser.error("capture requires --name")
         capture(args.root.resolve(), args.name)
+    elif args.action == "prepare":
+        prepare(args.root.resolve(), args.source_commit)
     else:
         globals()[args.action](args.root.resolve())
 
