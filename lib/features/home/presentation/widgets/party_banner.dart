@@ -12,8 +12,8 @@ class PartyBanner extends StatelessWidget {
       final scale = MediaQuery.textScalerOf(context).scale(1);
       final compact = constraints.maxWidth < 350;
       final height = 220.0 + (scale - 1).clamp(0, 3) * 160;
-      return SizedBox(
-        height: height,
+      return ConstrainedBox(
+        constraints: BoxConstraints(minHeight: height),
         child: Stack(
           clipBehavior: Clip.none,
           children: [
@@ -33,10 +33,8 @@ class PartyBanner extends StatelessWidget {
             Positioned.fill(
               child: CustomPaint(painter: _PartyWavePainter(textScale: scale)),
             ),
-            Positioned(
-              left: 24,
-              top: 56,
-              right: 22,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 56, 22, 76),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -53,22 +51,18 @@ class PartyBanner extends StatelessWidget {
                   const SizedBox(height: 8),
                   SizedBox(
                     width: constraints.maxWidth - 46,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'Eğlence\nBir Araya Getirir!',
-                        key: const ValueKey('home-hero-slogan'),
-                        maxLines: 2,
-                        softWrap: false,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: compact ? 25 : 28,
-                          fontWeight: FontWeight.w900,
-                          fontVariations: AppTheme.displayWeight,
-                          height: 1.08,
-                          letterSpacing: -0.6,
-                        ),
+                    child: Text(
+                      'Eğlence\nBir Araya Getirir!',
+                      key: const ValueKey('home-hero-slogan'),
+                      maxLines: scale <= 1 ? 2 : null,
+                      softWrap: scale > 1,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: compact ? 25 : 28,
+                        fontWeight: FontWeight.w900,
+                        fontVariations: AppTheme.displayWeight,
+                        height: 1.08,
+                        letterSpacing: -0.6,
                       ),
                     ),
                   ),

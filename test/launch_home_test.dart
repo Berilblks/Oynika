@@ -68,50 +68,63 @@ void main() {
 
     for (final width in [320.0, 375.0, 430.0]) {
       for (final scale in [1.0, 2.5]) {
-        testWidgets('Hero stays on two lines: $width / $scale / dark=$dark', (
-          tester,
-        ) async {
-          tester.view.physicalSize = Size(width, 1100);
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.resetPhysicalSize);
-          addTearDown(tester.view.resetDevicePixelRatio);
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: dark ? AppTheme.dark : AppTheme.light,
-              home: MediaQuery(
-                data: MediaQueryData(
-                  size: Size(width, 1100),
-                  textScaler: TextScaler.linear(scale),
-                ),
-                child: Scaffold(
-                  body: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: PartyBanner(onExplore: () {}),
+        testWidgets(
+          'Hero preserves normal two lines and accessible full text: $width / $scale / dark=$dark',
+          (tester) async {
+            tester.view.physicalSize = Size(width, 1100);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.resetPhysicalSize);
+            addTearDown(tester.view.resetDevicePixelRatio);
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: dark ? AppTheme.dark : AppTheme.light,
+                home: MediaQuery(
+                  data: MediaQueryData(
+                    size: Size(width, 1100),
+                    textScaler: TextScaler.linear(scale),
+                  ),
+                  child: Scaffold(
+                    body: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: PartyBanner(onExplore: () {}),
+                    ),
                   ),
                 ),
               ),
-            ),
-          );
-          await tester.pumpAndSettle();
-          final title = find.byKey(const ValueKey('home-hero-slogan'));
-          final text = tester.widget<Text>(title);
-          expect(text.data, 'Eğlence\nBir Araya Getirir!');
-          expect(text.maxLines, 2);
-          expect(text.softWrap, isFalse);
-          final banner = tester.renderObject<RenderBox>(
-            find.byType(PartyBanner),
-          );
-          final paragraph = tester.renderObject<RenderParagraph>(title);
-          final rect = MatrixUtils.transformRect(
-            paragraph.getTransformTo(banner),
-            Offset.zero & paragraph.size,
-          );
-          expect(rect.left, greaterThanOrEqualTo(0));
-          expect(rect.right, lessThanOrEqualTo(banner.size.width));
-          expect(rect.bottom, lessThanOrEqualTo(banner.size.height));
-          expect(rect.height / 2, greaterThan(20));
-          expect(tester.takeException(), isNull);
-        });
+            );
+            await tester.pumpAndSettle();
+            final title = find.byKey(const ValueKey('home-hero-slogan'));
+            final text = tester.widget<Text>(title);
+            expect(text.data, 'Eğlence\nBir Araya Getirir!');
+            if (scale == 1) {
+              expect(text.maxLines, 2);
+              expect(text.softWrap, isFalse);
+            } else {
+              // Large text must grow/wrap rather than shrink inside a FittedBox.
+              expect(text.maxLines, isNull);
+              expect(text.softWrap, isTrue);
+              expect(text.style!.fontSize, greaterThanOrEqualTo(25));
+              expect(
+                find.ancestor(of: title, matching: find.byType(FittedBox)),
+                findsNothing,
+              );
+            }
+            final banner = tester.renderObject<RenderBox>(
+              find.byType(PartyBanner),
+            );
+            final paragraph = tester.renderObject<RenderParagraph>(title);
+            expect(paragraph.didExceedMaxLines, isFalse);
+            final rect = MatrixUtils.transformRect(
+              paragraph.getTransformTo(banner),
+              Offset.zero & paragraph.size,
+            );
+            expect(rect.left, greaterThanOrEqualTo(0));
+            expect(rect.right, lessThanOrEqualTo(banner.size.width));
+            expect(rect.bottom, lessThanOrEqualTo(banner.size.height));
+            expect(rect.height / 2, greaterThan(20));
+            expect(tester.takeException(), isNull);
+          },
+        );
       }
     }
   }

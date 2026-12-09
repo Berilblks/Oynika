@@ -19,291 +19,178 @@ class WhoLandscapeBoard extends StatelessWidget {
   final VoidCallback? onCorrect, onPass, onResetMotion;
   final VoidCallback onPause, onExit;
   final String? motionDiagnostics;
-  Widget _fit(String text, TextStyle? style) => FittedBox(
-    fit: BoxFit.scaleDown,
-    child: Text(text, style: style, maxLines: 1),
-  );
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final theme = Theme.of(context), s = session;
+      final short = box.maxHeight <= 300;
       final dark = theme.brightness == Brightness.dark;
       final seconds = (s.remaining.inMilliseconds + 999) ~/ 1000;
       final time =
           '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
-      final horizontal = (box.maxWidth * .025).clamp(12.0, 24.0);
-      final vertical = (box.maxHeight * .03).clamp(8.0, 14.0);
-      final gap = (box.maxHeight * .03).clamp(8.0, 14.0);
-      final headerHeight = (box.maxHeight * .14).clamp(44.0, 48.0);
-      final buttonHeight = (box.maxHeight * .17).clamp(48.0, 64.0);
-      final surface = theme.colorScheme.primary.withValues(
-        alpha: dark ? .12 : .07,
-      );
-      const green = Color(0xFF16774F), orange = Color(0xFFAD591A);
-      Widget utility(String tooltip, IconData icon, VoidCallback? action) =>
-          SizedBox(
-            width: 40,
-            height: 40,
-            child: IconButton(
-              tooltip: tooltip,
-              onPressed: action,
-              icon: Icon(icon, size: 22),
-              padding: const EdgeInsets.all(8),
-              style: IconButton.styleFrom(
-                foregroundColor: theme.colorScheme.onSurface,
-                backgroundColor: surface,
-              ),
-            ),
-          );
+      final colors = s.feedback == WhoOutcome.correct
+          ? const [Color(0xFF218A5E), Color(0xFF146343)]
+          : s.feedback == WhoOutcome.pass
+          ? const [Color(0xFFBE6A24), Color(0xFF995016)]
+          : dark
+          ? const [Color(0xFF6548BB), Color(0xFF49328F)]
+          : const [Color(0xFF6950C5), Color(0xFF4D359F)];
       Widget action(
         String label,
         IconData icon,
         VoidCallback? callback,
         Color color,
-      ) => SizedBox(
-        height: buttonHeight,
+      ) => Expanded(
         child: FilledButton(
           onPressed: callback,
           style: FilledButton.styleFrom(
             backgroundColor: color,
             foregroundColor: Colors.white,
-            disabledBackgroundColor: color.withValues(alpha: .35),
-            disabledForegroundColor: Colors.white.withValues(alpha: .85),
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            minimumSize: Size.zero,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            minimumSize: const Size(0, 48),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(22),
             ),
           ),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 26, color: Colors.white),
-                const SizedBox(width: 10),
-                Text(
-                  label,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    color: Colors.white,
-                    fontSize: 21,
-                    fontVariations: AppTheme.titleWeight,
-                  ),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              if (!short) Icon(icon, color: Colors.white),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: short ? 16 : 18,
+                  height: 1,
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       );
-      final cardColors =
-          s.feedback == WhoOutcome.correct
-              ? const [Color(0xFF218A5E), Color(0xFF146343)]
-              : s.feedback == WhoOutcome.pass
-              ? const [Color(0xFFBE6A24), Color(0xFF995016)]
-              : dark
-              ? const [Color(0xFF6548BB), Color(0xFF49328F)]
-              : const [Color(0xFF6950C5), Color(0xFF4D359F)];
       return Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: horizontal,
-          vertical: vertical,
-        ),
+        padding: const EdgeInsets.all(4),
         child: Column(
           children: [
-            SizedBox(
-              height: headerHeight,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Row(
-                      children: [
-                        utility('Geri', Icons.arrow_back_rounded, onExit),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Tooltip(
-                              message: s.currentPlayer.name,
-                              child: _fit(
-                                s.currentPlayer.name,
-                                theme.textTheme.titleMedium?.copyWith(
-                                  fontSize: 18,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Geri',
+                  onPressed: onExit,
+                  icon: const Icon(Icons.arrow_back_rounded),
+                ),
+                Expanded(
+                  child: Text(
+                    s.currentPlayer.name,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontSize: short ? 12 : 14,
+                      height: 1,
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Container(
-                      width: (box.maxWidth * .18).clamp(96.0, 148.0),
-                      height: headerHeight - 4,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: surface,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Semantics(
-                        label: 'Kalan süre $time',
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Row(
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  time,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontSize: short ? 12 : 14,
+                    height: 1,
+                    color: seconds <= 10
+                        ? theme.colorScheme.error
+                        : theme.colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${s.correct} puan',
+                  semanticsLabel: 'Tur puanı ${s.correct}',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontSize: short ? 12 : 14,
+                    height: 1,
+                  ),
+                ),
+                if (onResetMotion != null)
+                  IconButton(
+                    tooltip: 'Sensörü yeniden ayarla',
+                    onPressed: onResetMotion,
+                    icon: const Icon(Icons.restart_alt_rounded),
+                  ),
+                IconButton(
+                  tooltip: 'Duraklat',
+                  onPressed: onPause,
+                  icon: const Icon(Icons.pause_rounded),
+                ),
+              ],
+            ),
+            if (motionDiagnostics != null)
+              WhoMotionDebugPanel(diagnostics: motionDiagnostics!),
+            const SizedBox(height: 4),
+            Expanded(
+              child: AnimatedContainer(
+                key: const ValueKey('who-word-surface'),
+                duration: const Duration(milliseconds: 150),
+                width: double.infinity,
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: colors),
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: .12),
+                      blurRadius: 20,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: s.feedback == null
+                    ? WhoAdaptiveWord(
+                        word: s.card!.name.replaceAll('i', 'İ').toUpperCase(),
+                      )
+                    : Center(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.schedule_rounded,
-                                size: 18,
-                                color:
-                                    seconds <= 10
-                                        ? theme.colorScheme.error
-                                        : theme.colorScheme.primary,
+                                s.feedback == WhoOutcome.correct
+                                    ? Icons.check_circle_rounded
+                                    : Icons.skip_next_rounded,
+                                color: Colors.white,
+                                size: 40,
                               ),
-                              const SizedBox(width: 8),
                               Text(
-                                time,
-                                style: theme.textTheme.titleLarge?.copyWith(
-                                  fontSize: 24,
-                                  color:
-                                      seconds <= 10
-                                          ? theme.colorScheme.error
-                                          : theme.colorScheme.primary,
-                                  fontVariations: AppTheme.titleWeight,
+                                s.feedback == WhoOutcome.correct
+                                    ? '+1 Doğru'
+                                    : 'Pas',
+                                style: theme.textTheme.headlineMedium?.copyWith(
+                                  color: Colors.white,
                                 ),
                               ),
                             ],
                           ),
                         ),
                       ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Semantics(
-                            label: 'Tur puanı ${s.correct}',
-                            child: Tooltip(
-                              message: 'Tur puanı',
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: _fit(
-                                  '${s.correct} puan',
-                                  theme.textTheme.titleMedium?.copyWith(
-                                    fontSize: 18,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        if (onResetMotion != null) ...[
-                          utility(
-                            'Sensörü yeniden ayarla',
-                            Icons.screen_rotation_alt_rounded,
-                            onResetMotion,
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        utility('Duraklat', Icons.pause_rounded, onPause),
-                      ],
-                    ),
-                  ),
-                ],
               ),
             ),
-            if (motionDiagnostics != null)
-              WhoMotionDebugPanel(diagnostics: motionDiagnostics!),
-            SizedBox(height: gap),
-            Expanded(
-              child: AnimatedContainer(
-                key: const ValueKey('who-word-surface'),
-                duration: const Duration(milliseconds: 150),
-                width: double.infinity,
-                padding: EdgeInsets.symmetric(
-                  horizontal: horizontal,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: cardColors,
-                  ),
-                  borderRadius: BorderRadius.circular(28),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: .16),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(
-                        0xFF26164F,
-                      ).withValues(alpha: dark ? .18 : .12),
-                      blurRadius: 20,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child:
-                    s.feedback == null
-                        ? WhoAdaptiveWord(
-                          word: s.card!.name.replaceAll('i', 'İ').toUpperCase(),
-                        )
-                        : Center(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  s.feedback == WhoOutcome.correct
-                                      ? Icons.check_circle_rounded
-                                      : Icons.skip_next_rounded,
-                                  size: 60,
-                                  color: Colors.white,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  s.feedback == WhoOutcome.correct
-                                      ? '+1 Doğru'
-                                      : 'Pas',
-                                  style: theme.textTheme.headlineLarge
-                                      ?.copyWith(color: Colors.white),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-              ),
-            ),
-            Semantics(
-              liveRegion: true,
-              label:
-                  s.feedback == WhoOutcome.correct
-                      ? 'Doğru, 1 puan'
-                      : s.feedback == WhoOutcome.pass
-                      ? 'Pas, 0 puan'
-                      : '',
-              child: SizedBox(height: gap),
-            ),
+            const SizedBox(height: 4),
             Row(
               children: [
-                Expanded(
-                  child: action(
-                    'Doğru +1',
-                    Icons.check_rounded,
-                    onCorrect,
-                    green,
-                  ),
+                action(
+                  'Doğru +1',
+                  Icons.check_rounded,
+                  onCorrect,
+                  const Color(0xFF16774F),
                 ),
-                SizedBox(width: gap),
-                Expanded(
-                  child: action('Pas', Icons.skip_next_rounded, onPass, orange),
+                const SizedBox(width: 8),
+                action(
+                  'Pas',
+                  Icons.skip_next_rounded,
+                  onPass,
+                  const Color(0xFFAD591A),
                 ),
               ],
             ),
@@ -332,7 +219,10 @@ class WhoAdaptiveWord extends StatelessWidget {
       for (var i = 0; i < 14; i++) {
         final size = (low + high) / 2;
         final painter = TextPainter(
-          text: TextSpan(text: word, style: base.copyWith(fontSize: size)),
+          text: TextSpan(
+            text: word,
+            style: base.copyWith(fontSize: size),
+          ),
           textDirection: Directionality.of(context),
           textScaler: scaler,
           maxLines: 2,
@@ -341,7 +231,10 @@ class WhoAdaptiveWord extends StatelessWidget {
         final fits =
             !painter.didExceedMaxLines &&
             painter.height <= box.maxHeight &&
-            painter.width <= box.maxWidth;
+            painter.width <= box.maxWidth &&
+            painter.computeLineMetrics().every(
+              (line) => line.width <= box.maxWidth,
+            );
         painter.dispose();
         if (fits) {
           low = size;
@@ -356,7 +249,7 @@ class WhoAdaptiveWord extends StatelessWidget {
           textAlign: TextAlign.center,
           maxLines: 2,
           softWrap: true,
-          style: base.copyWith(fontSize: low),
+          style: base.copyWith(fontSize: low * .98),
         ),
       );
     },

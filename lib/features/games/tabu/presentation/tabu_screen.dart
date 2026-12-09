@@ -1,3 +1,4 @@
+import '../../../../core/responsive/adaptive_game_frame.dart';
 import '../../../../core/ads/google_ads_backend.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -149,13 +150,12 @@ class _TabuScreenState extends ConsumerState<TabuScreen>
             onPressed: _exit,
             icon: const Icon(Icons.arrow_back_rounded),
           ),
-          title:
-              setup
-                  ? null
-                  : const Text(
-                    'Tabu',
-                    style: TextStyle(fontWeight: FontWeight.w900),
-                  ),
+          title: setup
+              ? null
+              : const Text(
+                  'Tabu',
+                  style: TextStyle(fontWeight: FontWeight.w900),
+                ),
           actions: [
             if (setup)
               IconButton(
@@ -192,42 +192,44 @@ class _TabuScreenState extends ConsumerState<TabuScreen>
               )
             : null,
         body: CustomPaint(
-          painter:
-              setup && Theme.of(context).brightness == Brightness.dark
-                  ? null
-                  : TabuBackgroundPainter(
-                    dark: Theme.of(context).brightness == Brightness.dark,
-                    playing: playing,
-                  ),
+          painter: setup && Theme.of(context).brightness == Brightness.dark
+              ? null
+              : TabuBackgroundPainter(
+                  dark: Theme.of(context).brightness == Brightness.dark,
+                  playing: playing,
+                ),
           child: SafeArea(
             top: false,
             child: LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  20,
-                  setup
-                      ? 0
-                      : playing
-                      ? 4
-                      : 12,
-                  20,
-                  setup
-                      ? 8
-                      : playing
-                      ? 12
-                      : 24,
-                ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: 480,
-                      minHeight: (constraints.maxHeight - (playing ? 16 : 36))
-                          .clamp(0, double.infinity),
+              builder: (context, constraints) => playing
+                  ? content
+                  : SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        setup
+                            ? 0
+                            : playing
+                            ? 4
+                            : 12,
+                        20,
+                        setup
+                            ? 8
+                            : playing
+                            ? 12
+                            : 24,
+                      ),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: 480,
+                            minHeight:
+                                (constraints.maxHeight - (playing ? 16 : 36))
+                                    .clamp(0, double.infinity),
+                          ),
+                          child: content,
+                        ),
+                      ),
                     ),
-                    child: content,
-                  ),
-                ),
-              ),
             ),
           ),
         ),
@@ -282,8 +284,8 @@ class _TabuScreenState extends ConsumerState<TabuScreen>
 
   List<Color> get _scoreColors =>
       Theme.of(context).brightness == Brightness.dark
-          ? const [Color(0xFF9CC7FF), Color(0xFFFFA2B5)]
-          : TabuTeamColors.accents;
+      ? const [Color(0xFF9CC7FF), Color(0xFFFFA2B5)]
+      : TabuTeamColors.accents;
 
   Widget _teamName(String name) => Text(
     name,
@@ -328,86 +330,84 @@ class _TabuScreenState extends ConsumerState<TabuScreen>
     ],
   );
 
-  Widget _gameplay(GameState state) => Column(
-    children: [
-      ScoreWidget(
-        teams: [state.teams[state.activeTeam]],
-        light: true,
-        targetScore: state.session!.targetScore,
-        teamColors: [
-          const [Color(0xFF9CC7FF), Color(0xFFFFA2B5)][state.activeTeam],
-        ],
-      ),
-      SizedBox(height: MediaQuery.sizeOf(context).height < 700 ? 12 : 16),
-      TimerWidget(remaining: state.remaining),
-      SizedBox(height: MediaQuery.sizeOf(context).height < 700 ? 18 : 22),
-      if (state.paused)
-        TabuPanel(
-          child: Column(
-            children: [
-              _title('Oyun Duraklatıldı'),
-              const SizedBox(height: 12),
-              const Text(
-                'Hazır olduğunda kaldığın yerden devam et.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
-              TabuButton(
-                'Devam Et',
-                onPressed: controller.resume,
-                icon: Icons.play_arrow_rounded,
-              ),
-            ],
-          ),
-        )
-      else
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          child: TabuCardWidget(
-            key: ValueKey(state.card!.id),
-            card: state.card!,
-            color: tabuPastels[state.cardIndex % 5],
-          ),
-        ),
-      SizedBox(height: MediaQuery.sizeOf(context).height < 700 ? 16 : 18),
-      if (state.deckCycle > 0)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Text(
-            'Tüm kartlar görüldü. Deste yeniden karıştırıldı.',
+  Widget _gameplay(GameState state) => AdaptiveGameFrame(
+    status: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (state.deckCycle > 0)
+          const Text(
+            'Deste yeniden karıştırıldı.',
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white70, fontSize: 12),
+            style: TextStyle(color: Colors.white70),
           ),
+        ScoreWidget(
+          teams: [state.teams[state.activeTeam]],
+          light: true,
+          targetScore: state.session!.targetScore,
+          teamColors: [
+            const [Color(0xFF9CC7FF), Color(0xFFFFA2B5)][state.activeTeam],
+          ],
         ),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _answer(
-            state,
-            'Tabu',
-            Icons.block_rounded,
-            const Color(0xFFFF657E),
-            CardOutcome.taboo,
+      ],
+    ),
+    timer: TimerWidget(remaining: state.remaining),
+    card: state.paused
+        ? SingleChildScrollView(
+            child: TabuPanel(
+              child: Column(
+                children: [
+                  _title('Oyun Duraklatıldı'),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Hazır olduğunda kaldığın yerden devam et.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  TabuButton(
+                    'Devam Et',
+                    onPressed: controller.resume,
+                    icon: Icons.play_arrow_rounded,
+                  ),
+                ],
+              ),
+            ),
+          )
+        : AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: TabuCardWidget(
+              key: ValueKey(state.card!.id),
+              card: state.card!,
+              color: tabuPastels[state.cardIndex % 5],
+            ),
           ),
-          const SizedBox(width: 10),
-          _answer(
-            state,
-            'Pas (${state.remainingPasses})',
-            Icons.swap_horiz_rounded,
-            const Color(0xFFFFD35A),
-            CardOutcome.pass,
-          ),
-          const SizedBox(width: 10),
-          _answer(
-            state,
-            'Doğru',
-            Icons.check_rounded,
-            const Color(0xFF42D5AA),
-            CardOutcome.correct,
-          ),
-        ],
-      ),
-    ],
+    actions: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _answer(
+          state,
+          'Tabu',
+          Icons.block_rounded,
+          const Color(0xFFFF657E),
+          CardOutcome.taboo,
+        ),
+        const SizedBox(width: 10),
+        _answer(
+          state,
+          'Pas (${state.remainingPasses})',
+          Icons.swap_horiz_rounded,
+          const Color(0xFFFFD35A),
+          CardOutcome.pass,
+        ),
+        const SizedBox(width: 10),
+        _answer(
+          state,
+          'Doğru',
+          Icons.check_rounded,
+          const Color(0xFF42D5AA),
+          CardOutcome.correct,
+        ),
+      ],
+    ),
   );
 
   Widget _answer(
@@ -420,33 +420,28 @@ class _TabuScreenState extends ConsumerState<TabuScreen>
     child: ElevatedButton(
       onPressed:
           state.paused ||
-                  (outcome == CardOutcome.pass && state.remainingPasses <= 0)
-              ? null
-              : () => controller.answer(state.card!.id, outcome),
+              (outcome == CardOutcome.pass && state.remainingPasses <= 0)
+          ? null
+          : () => controller.answer(state.card!.id, outcome),
       style: ElevatedButton.styleFrom(
         backgroundColor: color,
         foregroundColor: AppTheme.ink,
-        disabledBackgroundColor:
-            outcome == CardOutcome.pass
-                ? color.withValues(alpha: .25)
-                : Colors.white12,
-        disabledForegroundColor:
-            outcome == CardOutcome.pass
-                ? AppTheme.ink.withValues(alpha: .45)
-                : Colors.white38,
-        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 4),
+        disabledBackgroundColor: outcome == CardOutcome.pass
+            ? color.withValues(alpha: .25)
+            : Colors.white12,
+        disabledForegroundColor: outcome == CardOutcome.pass
+            ? AppTheme.ink.withValues(alpha: .45)
+            : Colors.white38,
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
       ),
       child: Column(
         children: [
-          Icon(icon, size: 32),
+          Icon(icon, size: 26),
           const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              label,
-              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
-            ),
+          Text(
+            label,
+            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
           ),
         ],
       ),
@@ -506,9 +501,8 @@ class _TabuScreenState extends ConsumerState<TabuScreen>
             tween: Tween(begin: .85, end: 1),
             duration: const Duration(milliseconds: 450),
             curve: Curves.easeOutBack,
-            builder:
-                (context, scale, child) =>
-                    Transform.scale(scale: scale, child: child),
+            builder: (context, scale, child) =>
+                Transform.scale(scale: scale, child: child),
             child: const CelebrationIcon(trophy: true),
           ),
           _title('Kazanan:'),

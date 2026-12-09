@@ -309,115 +309,98 @@ class _WhoGameScreenState extends ConsumerState<WhoGameScreen>
       child: WhoPage(
         showAppBar: false,
         onBack: () => _confirm(),
-        body: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-          child: Column(
-            children: [
-              Row(
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: Column(
                 children: [
-                  IconButton(
-                    tooltip: 'Geri',
-                    onPressed: () => _confirm(),
-                    icon: const Icon(Icons.arrow_back_rounded),
-                  ),
-                  Expanded(
-                    child: Text(
-                      s.currentPlayer.name,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Duraklat',
-                    onPressed: _controller.pause,
-                    icon: const Icon(Icons.pause_rounded),
-                  ),
-                ],
-              ),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, box) => Center(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: SizedBox(
-                        width: box.maxWidth,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.screen_rotation_rounded, size: 36),
-                            if (countdown)
-                              Text(
-                                '${s.countdown}',
-                                key: const ValueKey('who-countdown'),
-                                style: Theme.of(context).textTheme.displayLarge
-                                    ?.copyWith(
-                                      fontSize: 76,
-                                      fontWeight: FontWeight.w900,
-                                    ),
-                              ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Telefonunu yan çevir ve alnına yerleştir!',
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
-                            if (!countdown) ...[
-                              const SizedBox(height: 12),
-                              Text(
-                                _orientationError
-                                    ? 'Yatay görünüm hazırlanamadı. Tekrar deneyebilirsin.'
-                                    : _orientationFallback
-                                    ? 'Sistem yönü değiştirmedi. Hazırım ile yatay oyun alanını dokunmatik açabilirsin; cihazını yan tut.'
-                                    : !landscape
-                                    ? 'Yatay görünüm bekleniyor. Telefonunu yan çevir ve uygulamayı tam ekranda aç.'
-                                    : 'Hazırım ile kelime ve süre hemen başlar. Sensör oyun sırasında otomatik hazırlanır.',
-                                textAlign: TextAlign.center,
-                              ),
-                              const SizedBox(height: 8),
-                              const Text(
-                                'Öne eğ: Doğru (+1) • Arkaya eğ: Pas\nYeni kart için telefonu düz konuma getir.',
-                                textAlign: TextAlign.center,
-                              ),
-                            ],
-                          ],
+                  Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Geri',
+                        onPressed: () => _confirm(),
+                        icon: const Icon(Icons.arrow_back_rounded),
+                      ),
+                      Expanded(
+                        child: Text(
+                          s.currentPlayer.name,
+                          textAlign: TextAlign.center,
                         ),
                       ),
-                    ),
+                      IconButton(
+                        tooltip: 'Duraklat',
+                        onPressed: _controller.pause,
+                        icon: const Icon(Icons.pause_rounded),
+                      ),
+                    ],
                   ),
-                ),
+                  const Icon(Icons.screen_rotation_rounded, size: 36),
+                  if (countdown)
+                    Text(
+                      '${s.countdown}',
+                      key: const ValueKey('who-countdown'),
+                      style: Theme.of(context).textTheme.displayLarge?.copyWith(
+                        fontSize: 76,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Telefonunu yan çevir ve alnına yerleştir!',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  if (!countdown) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _orientationFallback
+                          ? 'Sistem yönü değiştirmedi. Hazırım ile yatay oyun alanını dokunmatik açabilirsin; cihazını yan tut.'
+                          : !landscape
+                          ? 'Yatay görünüm bekleniyor. Telefonunu yan çevir ve uygulamayı tam ekranda aç.'
+                          : 'Hazırım ile kelime ve süre hemen başlar. Sensör oyun sırasında otomatik hazırlanır.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Öne eğ: Doğru (+1) • Arkaya eğ: Pas\nYeni kart için telefonu düz konuma getir.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  if (countdown)
+                    _button(
+                      'Hazırlığı Duraklat',
+                      _controller.pause,
+                      icon: Icons.pause_rounded,
+                    )
+                  else if (_orientationError && !_orientationFallback)
+                    _button('Yeniden Dene', () => _syncOrientation(true))
+                  else
+                    _button(
+                      'Hazırım',
+                      _orientationFallback
+                          ? () => _confirmReady(touchOnly: true)
+                          : _orientationReady &&
+                                landscape &&
+                                _desiredLandscape == true
+                          ? _confirmReady
+                          : null,
+                      icon: Icons.play_arrow_rounded,
+                    ),
+                  if (!countdown)
+                    TextButton(
+                      onPressed:
+                          _orientationFallback ||
+                              (_orientationReady && landscape)
+                          ? () => _confirmReady(touchOnly: true)
+                          : null,
+                      child: const Text('Dokunmatik Devam Et'),
+                    ),
+                ],
               ),
-              const SizedBox(height: 8),
-              if (countdown)
-                _button(
-                  'Duraklat',
-                  _controller.pause,
-                  icon: Icons.pause_rounded,
-                )
-              else if (_orientationError && !_orientationFallback)
-                _button('Yeniden Dene', () => _syncOrientation(true))
-              else
-                _button(
-                  'Hazırım',
-
-                  _orientationFallback
-                      ? () => _confirmReady(touchOnly: true)
-                      : _orientationReady &&
-                            landscape &&
-                            _desiredLandscape == true
-                      ? _confirmReady
-                      : null,
-                  icon: Icons.play_arrow_rounded,
-                ),
-              if (!countdown)
-                TextButton(
-                  onPressed:
-                      _orientationFallback || (_orientationReady && landscape)
-                      ? () => _confirmReady(touchOnly: true)
-                      : null,
-                  child: const Text('Dokunmatik Devam Et'),
-                ),
-            ],
+            ),
           ),
         ),
       ),

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'support/responsive_harness.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:oynika/features/games/who_am_i/presentation/who_page.dart';
 import 'package:oynika/features/games/who_am_i/presentation/who_landscape_board.dart';
 
 void main() {
+  setUpAll(loadResponsiveFont);
   final cards = WhoCardRepository.decode(
     File(WhoCardRepository.assetPath).readAsStringSync(),
   );

@@ -1,3 +1,4 @@
+import '../../../../core/responsive/readable_card_viewport.dart';
 import 'package:flutter/material.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../domain/tabu_models.dart';
@@ -18,29 +19,26 @@ class CrownPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.scale(size.width / 100, size.height / 90);
-    final path =
-        Path()
-          ..moveTo(15, 35)
-          ..lineTo(33, 49)
-          ..lineTo(50, 17)
-          ..lineTo(67, 49)
-          ..lineTo(85, 35)
-          ..lineTo(76, 76)
-          ..quadraticBezierTo(50, 83, 24, 76)
-          ..close();
+    final path = Path()
+      ..moveTo(15, 35)
+      ..lineTo(33, 49)
+      ..lineTo(50, 17)
+      ..lineTo(67, 49)
+      ..lineTo(85, 35)
+      ..lineTo(76, 76)
+      ..quadraticBezierTo(50, 83, 24, 76)
+      ..close();
     canvas.drawShadow(path, AppTheme.primary.withValues(alpha: .3), 7, false);
-    final paint =
-        Paint()
-          ..shader = LinearGradient(
-            colors:
-                teamColor != null
-                    ? [Color.lerp(teamColor, Colors.white, .4)!, teamColor!]
-                    : pink
-                    ? [const Color(0xFFFFB6CC), const Color(0xFFEB4770)]
-                    : [const Color(0xFFC795FF), const Color(0xFF6632E6)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ).createShader(const Rect.fromLTWH(10, 10, 80, 70));
+    final paint = Paint()
+      ..shader = LinearGradient(
+        colors: teamColor != null
+            ? [Color.lerp(teamColor, Colors.white, .4)!, teamColor!]
+            : pink
+            ? [const Color(0xFFFFB6CC), const Color(0xFFEB4770)]
+            : [const Color(0xFFC795FF), const Color(0xFF6632E6)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(const Rect.fromLTWH(10, 10, 80, 70));
     canvas.drawPath(path, paint);
     for (final point in [
       const Offset(15, 33),
@@ -49,13 +47,12 @@ class CrownPainter extends CustomPainter {
     ]) {
       canvas.drawCircle(point, 6.5, paint);
     }
-    final jewel =
-        Path()
-          ..moveTo(50, 48)
-          ..lineTo(56, 57)
-          ..lineTo(50, 67)
-          ..lineTo(44, 57)
-          ..close();
+    final jewel = Path()
+      ..moveTo(50, 48)
+      ..lineTo(56, 57)
+      ..lineTo(50, 67)
+      ..lineTo(44, 57)
+      ..close();
     canvas.drawPath(jewel, Paint()..color = Colors.white.withValues(alpha: .9));
     canvas.restore();
   }
@@ -123,33 +120,30 @@ class TabuButton extends StatelessWidget {
     width: double.infinity,
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(28),
-      gradient:
-          secondary
-              ? null
-              : const LinearGradient(
-                colors: [Color(0xFF9360FF), Color(0xFF6131E5)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+      gradient: secondary
+          ? null
+          : const LinearGradient(
+              colors: [Color(0xFF9360FF), Color(0xFF6131E5)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
       color: secondary ? Theme.of(context).colorScheme.primaryContainer : null,
-      boxShadow:
-          secondary
-              ? null
-              : [
-                BoxShadow(
-                  color: AppTheme.primary.withValues(alpha: .15),
-                  blurRadius: 12,
-                  offset: const Offset(0, 6),
-                ),
-              ],
+      boxShadow: secondary
+          ? null
+          : [
+              BoxShadow(
+                color: AppTheme.primary.withValues(alpha: .15),
+                blurRadius: 12,
+                offset: const Offset(0, 6),
+              ),
+            ],
     ),
     child: TextButton(
       onPressed: onPressed,
       style: TextButton.styleFrom(
-        foregroundColor:
-            secondary
-                ? Theme.of(context).colorScheme.onPrimaryContainer
-                : Colors.white,
+        foregroundColor: secondary
+            ? Theme.of(context).colorScheme.onPrimaryContainer
+            : Colors.white,
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       ),
       child: Wrap(
@@ -164,10 +158,9 @@ class TabuButton extends StatelessWidget {
           ),
           Icon(
             icon,
-            color:
-                secondary
-                    ? Theme.of(context).colorScheme.onPrimaryContainer
-                    : Colors.white,
+            color: secondary
+                ? Theme.of(context).colorScheme.onPrimaryContainer
+                : Colors.white,
           ),
         ],
       ),
@@ -225,10 +218,9 @@ class CelebrationIcon extends StatelessWidget {
                 width: 8,
                 height: 15,
                 decoration: BoxDecoration(
-                  color:
-                      tabuPastels[i % 5] == tabuPastels[0]
-                          ? const Color(0xFFAA77FF)
-                          : [Colors.amber, AppTheme.secondary][i % 2],
+                  color: tabuPastels[i % 5] == tabuPastels[0]
+                      ? const Color(0xFFAA77FF)
+                      : [Colors.amber, AppTheme.secondary][i % 2],
                   borderRadius: BorderRadius.circular(5),
                 ),
               ),
@@ -243,12 +235,11 @@ class CelebrationIcon extends StatelessWidget {
           Icon(
             Icons.emoji_events_rounded,
             size: trophy ? 128 : 84,
-            color:
-                trophy
-                    ? const Color(0xFFFFBE32)
-                    : pink
-                    ? const Color(0xFFFF7188)
-                    : const Color(0xFF8751ED),
+            color: trophy
+                ? const Color(0xFFFFBE32)
+                : pink
+                ? const Color(0xFFFF7188)
+                : const Color(0xFF8751ED),
             shadows: [
               Shadow(
                 color: AppTheme.primary.withValues(alpha: .18),
@@ -286,81 +277,84 @@ class TabuCardWidget extends StatelessWidget {
             ],
           ),
           clipBehavior: Clip.antiAlias,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                height: 82,
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 16,
-                ),
-                color: color,
-                alignment: Alignment.center,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
+          child: ReadableCardViewport(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  constraints: const BoxConstraints(minHeight: 82),
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 16,
+                  ),
+                  color: color,
+                  alignment: Alignment.center,
                   child: Text(
+                    textAlign: TextAlign.center,
                     card.word
                         .replaceAll('i', 'İ')
                         .replaceAll('ı', 'I')
                         .toUpperCase(),
-                    style: const TextStyle(
-                      fontSize: 31,
+                    style: TextStyle(
+                      fontSize:
+                          constraints.maxWidth < 360 && card.word.length > 30
+                          ? 20
+                          : 31,
                       fontWeight: FontWeight.w900,
                       fontVariations: AppTheme.displayWeight,
                       color: AppTheme.ink,
                     ),
                   ),
                 ),
-              ),
-              const Padding(
-                padding: EdgeInsets.only(top: 14, bottom: 6),
-                child: Wrap(
-                  alignment: WrapAlignment.center,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.block_rounded,
-                      color: Color(0xFFFF8C85),
-                      size: 19,
-                    ),
-                    SizedBox(width: 8),
-                    Text(
-                      'Yasaklı Kelimeler',
-                      style: TextStyle(
-                        color: Color(0xFFFFAAA4),
-                        fontWeight: FontWeight.w700,
+                const Padding(
+                  padding: EdgeInsets.only(top: 14, bottom: 6),
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.block_rounded,
+                        color: Color(0xFFFF8C85),
+                        size: 19,
                       ),
-                    ),
-                  ],
+                      SizedBox(width: 8),
+                      Text(
+                        'Yasaklı Kelimeler',
+                        style: TextStyle(
+                          color: Color(0xFFFFAAA4),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              for (final word in card.forbidden)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: wordSize + 30),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Center(
-                        child: Text(
-                          word,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: wordSize,
-                            height: 1.35,
-                            fontWeight: FontWeight.w700,
-                            fontVariations: AppTheme.labelWeight,
+                for (final word in card.forbidden)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: wordSize + 30),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Center(
+                          child: Text(
+                            word,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: wordSize,
+                              height: 1.35,
+                              fontWeight: FontWeight.w700,
+                              fontVariations: AppTheme.labelWeight,
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              const SizedBox(height: 14),
-            ],
+                const SizedBox(height: 14),
+              ],
+            ),
           ),
         ),
       );
@@ -379,8 +373,9 @@ class TimerWidget extends StatelessWidget {
         '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
     final urgent = seconds <= 10;
     final lastSeconds = seconds <= 5;
-    final foreground =
-        urgent ? const Color(0xFFFFDCD8) : const Color(0xFFE8DDFB);
+    final foreground = urgent
+        ? const Color(0xFFFFDCD8)
+        : const Color(0xFFE8DDFB);
     return Semantics(
       label: 'Kalan süre $label',
       child: Container(
@@ -394,11 +389,12 @@ class TimerWidget extends StatelessWidget {
             width: lastSeconds ? 2 : 1,
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
           children: [
             Icon(Icons.schedule_rounded, size: 18, color: foreground),
-            const SizedBox(width: 8),
             Text(
               label,
               style: TextStyle(

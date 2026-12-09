@@ -1,3 +1,4 @@
+import '../../../../core/responsive/adaptive_game_frame.dart';
 import '../../../../core/ads/google_ads_backend.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -140,6 +141,8 @@ class _CharadesScreenState extends ConsumerState<CharadesScreen>
       child: Scaffold(
         backgroundColor: playing ? const Color(0xFF382078) : null,
         appBar: AppBar(
+          toolbarHeight:
+              56 * MediaQuery.textScalerOf(context).scale(1).clamp(1, 2),
           centerTitle: true,
           backgroundColor: playing ? const Color(0xFF382078) : null,
           foregroundColor: playing ? Colors.white : null,
@@ -148,13 +151,14 @@ class _CharadesScreenState extends ConsumerState<CharadesScreen>
             onPressed: _exit,
             icon: const Icon(Icons.arrow_back_rounded),
           ),
-          title:
-              setup
-                  ? null
-                  : const Text(
-                    'Sessiz Sinema',
-                    style: TextStyle(fontWeight: FontWeight.w900),
-                  ),
+          title: setup
+              ? null
+              : const Text(
+                  'Sessiz Sinema',
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontWeight: FontWeight.w900),
+                ),
           actions: [
             if (setup)
               IconButton(
@@ -192,42 +196,44 @@ class _CharadesScreenState extends ConsumerState<CharadesScreen>
               )
             : null,
         body: CustomPaint(
-          painter:
-              setup && Theme.of(context).brightness == Brightness.dark
-                  ? null
-                  : TabuBackgroundPainter(
-                    dark: Theme.of(context).brightness == Brightness.dark,
-                    playing: playing,
-                  ),
+          painter: setup && Theme.of(context).brightness == Brightness.dark
+              ? null
+              : TabuBackgroundPainter(
+                  dark: Theme.of(context).brightness == Brightness.dark,
+                  playing: playing,
+                ),
           child: SafeArea(
             top: false,
             child: LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  20,
-                  setup
-                      ? 0
-                      : playing
-                      ? 4
-                      : 12,
-                  20,
-                  setup
-                      ? 8
-                      : playing
-                      ? 12
-                      : 24,
-                ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: 480,
-                      minHeight: (constraints.maxHeight - (playing ? 16 : 36))
-                          .clamp(0, double.infinity),
+              builder: (context, constraints) => playing
+                  ? content
+                  : SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        setup
+                            ? 0
+                            : playing
+                            ? 4
+                            : 12,
+                        20,
+                        setup
+                            ? 8
+                            : playing
+                            ? 12
+                            : 24,
+                      ),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: 480,
+                            minHeight:
+                                (constraints.maxHeight - (playing ? 16 : 36))
+                                    .clamp(0, double.infinity),
+                          ),
+                          child: content,
+                        ),
+                      ),
                     ),
-                    child: content,
-                  ),
-                ),
-              ),
             ),
           ),
         ),
@@ -253,28 +259,26 @@ class _CharadesScreenState extends ConsumerState<CharadesScreen>
   Widget _startAction() => ref
       .watch(charadesCardsProvider)
       .when(
-        data:
-            (deck) => CharadesStartButton(
-              onPressed: () {
-                if (_form.currentState!.validate()) {
-                  FocusScope.of(context).unfocus();
-                  controller.configure(
-                    GameSession(
-                      names: [_blue.text, _red.text],
-                      seconds: _seconds,
-                      targetScore: _targetScore,
-                    ),
-                    deck,
-                  );
-                }
-              },
-            ),
+        data: (deck) => CharadesStartButton(
+          onPressed: () {
+            if (_form.currentState!.validate()) {
+              FocusScope.of(context).unfocus();
+              controller.configure(
+                GameSession(
+                  names: [_blue.text, _red.text],
+                  seconds: _seconds,
+                  targetScore: _targetScore,
+                ),
+                deck,
+              );
+            }
+          },
+        ),
         loading: () => const CharadesStartButton(onPressed: null),
-        error:
-            (error, stack) => TextButton(
-              onPressed: () => ref.invalidate(charadesCardsProvider),
-              child: const Text('Kartlar yüklenemedi. Yeniden Dene'),
-            ),
+        error: (error, stack) => TextButton(
+          onPressed: () => ref.invalidate(charadesCardsProvider),
+          child: const Text('Kartlar yüklenemedi. Yeniden Dene'),
+        ),
       );
 
   Widget _preRound(CharadesState state) => Column(
@@ -320,84 +324,81 @@ class _CharadesScreenState extends ConsumerState<CharadesScreen>
     ],
   );
 
-  Widget _gameplay(CharadesState state) => Column(
-    children: [
-      Text(
-        'Sıra: ${state.teams[state.activeTeam].name}',
-        textAlign: TextAlign.center,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 18,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-      const SizedBox(height: 10),
-      ScoreWidget(
-        teams: state.teams,
-        teamColors: CharadesTeamColors.pastels,
-        light: true,
-        targetScore: state.session!.targetScore,
-      ),
-      const SizedBox(height: 14),
-      TimerWidget(remaining: state.remaining),
-      const SizedBox(height: 20),
-      if (state.paused)
-        TabuPanel(
-          child: Column(
-            children: [
-              _title('Oyun Duraklatıldı'),
-              const SizedBox(height: 12),
-              const Text(
-                'Hazır olduğunda kaldığın yerden devam et.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 18),
-              TabuButton(
-                'Devam Et',
-                onPressed: controller.resume,
-                icon: Icons.play_arrow_rounded,
-              ),
-            ],
-          ),
-        )
-      else
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 180),
-          child: CharadesCardWidget(
-            key: ValueKey(state.card!.id),
-            card: state.card!,
-          ),
-        ),
-      const SizedBox(height: 18),
-      if (state.deckCycle > 0)
-        const Padding(
-          padding: EdgeInsets.only(bottom: 10),
-          child: Text(
-            'Tüm yapımlar görüldü. Deste yeniden karıştırıldı.',
+  Widget _gameplay(CharadesState state) => AdaptiveGameFrame(
+    status: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (state.deckCycle > 0)
+          const Text(
+            'Deste yeniden karıştırıldı.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white70, fontSize: 12),
+            style: TextStyle(color: Colors.white70),
+          ),
+        Text(
+          'Sıra: ${state.teams[state.activeTeam].name}',
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
           ),
         ),
-      Row(
-        children: [
-          _answer(
-            state,
-            'Pas',
-            Icons.swap_horiz_rounded,
-            const Color(0xFFFFE5A8),
-            CharadesOutcome.pass,
+        ScoreWidget(
+          teams: state.teams,
+          teamColors: CharadesTeamColors.pastels,
+          light: true,
+          targetScore: state.session!.targetScore,
+        ),
+      ],
+    ),
+    timer: TimerWidget(remaining: state.remaining),
+    card: state.paused
+        ? SingleChildScrollView(
+            child: TabuPanel(
+              child: Column(
+                children: [
+                  _title('Oyun Duraklatıldı'),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Hazır olduğunda kaldığın yerden devam et.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 18),
+                  TabuButton(
+                    'Devam Et',
+                    onPressed: controller.resume,
+                    icon: Icons.play_arrow_rounded,
+                  ),
+                ],
+              ),
+            ),
+          )
+        : AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            child: CharadesCardWidget(
+              key: ValueKey(state.card!.id),
+              card: state.card!,
+            ),
           ),
-          const SizedBox(width: 14),
-          _answer(
-            state,
-            'Doğru',
-            Icons.check_rounded,
-            const Color(0xFFD9F5E8),
-            CharadesOutcome.correct,
-          ),
-        ],
-      ),
-    ],
+    actions: Row(
+      children: [
+        _answer(
+          state,
+          'Pas',
+          Icons.swap_horiz_rounded,
+          const Color(0xFFFFE5A8),
+          CharadesOutcome.pass,
+        ),
+        const SizedBox(width: 14),
+        _answer(
+          state,
+          'Doğru',
+          Icons.check_rounded,
+          const Color(0xFFD9F5E8),
+          CharadesOutcome.correct,
+        ),
+      ],
+    ),
   );
 
   Widget _answer(
@@ -408,34 +409,29 @@ class _CharadesScreenState extends ConsumerState<CharadesScreen>
     CharadesOutcome outcome,
   ) => Expanded(
     child: ElevatedButton(
-      onPressed:
-          state.paused
-              ? null
-              : () => controller.answer(state.card!.id, outcome),
+      onPressed: state.paused
+          ? null
+          : () => controller.answer(state.card!.id, outcome),
       style: ElevatedButton.styleFrom(
         backgroundColor: color,
         foregroundColor: AppTheme.ink,
-        disabledBackgroundColor:
-            outcome == CharadesOutcome.pass
-                ? color.withValues(alpha: .25)
-                : Colors.white12,
-        disabledForegroundColor:
-            outcome == CharadesOutcome.pass
-                ? AppTheme.ink.withValues(alpha: .45)
-                : Colors.white38,
-        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 4),
+        disabledBackgroundColor: outcome == CharadesOutcome.pass
+            ? color.withValues(alpha: .25)
+            : Colors.white12,
+        disabledForegroundColor: outcome == CharadesOutcome.pass
+            ? AppTheme.ink.withValues(alpha: .45)
+            : Colors.white38,
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
       ),
       child: Column(
         children: [
-          Icon(icon, size: 32),
+          Icon(icon, size: 26),
           const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              label,
-              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
-            ),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
           ),
         ],
       ),
@@ -501,9 +497,8 @@ class _CharadesScreenState extends ConsumerState<CharadesScreen>
             tween: Tween(begin: .85, end: 1),
             duration: const Duration(milliseconds: 450),
             curve: Curves.easeOutBack,
-            builder:
-                (context, scale, child) =>
-                    Transform.scale(scale: scale, child: child),
+            builder: (context, scale, child) =>
+                Transform.scale(scale: scale, child: child),
             child: const CelebrationIcon(trophy: true),
           ),
           _title('Kazanan:'),

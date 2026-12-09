@@ -72,47 +72,44 @@ class _WhoScreenState extends ConsumerState<WhoScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder:
-          (context) => SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Nasıl Oynanır?',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 20),
-                  for (final (i, rule) in PartyGame.whoAmI.instructions.indexed)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _badge(context, i),
-                          const SizedBox(width: 12),
-                          Expanded(child: Text(rule)),
-                        ],
-                      ),
-                    ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(context),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 56),
-                    ),
-                    child: const Text(
-                      'Tamam, Başlayalım!',
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ],
+      builder: (context) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Nasıl Oynanır?',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleLarge,
               ),
-            ),
+              const SizedBox(height: 20),
+              for (final (i, rule) in PartyGame.whoAmI.instructions.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _badge(context, i),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(rule)),
+                    ],
+                  ),
+                ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+                child: const Text(
+                  'Tamam, Başlayalım!',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ],
           ),
+        ),
+      ),
     );
   }
 
@@ -125,8 +122,8 @@ class _WhoScreenState extends ConsumerState<WhoScreen> {
     ];
     final (bg, fg) = palette[index % palette.length];
     return Container(
-      width: 36,
-      height: 36,
+      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+      padding: const EdgeInsets.all(8),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: bg,
@@ -157,10 +154,9 @@ class _WhoScreenState extends ConsumerState<WhoScreen> {
             child: TextFormField(
               key: ValueKey('who-name-$index'),
               controller: _names[index],
-              textInputAction:
-                  index == _count - 1
-                      ? TextInputAction.done
-                      : TextInputAction.next,
+              textInputAction: index == _count - 1
+                  ? TextInputAction.done
+                  : TextInputAction.next,
               decoration: InputDecoration(
                 labelText: 'Oyuncu ${index + 1} adı',
                 floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -197,37 +193,30 @@ class _WhoScreenState extends ConsumerState<WhoScreen> {
     return WhoPage(
       onBack: () => context.canPop() ? context.pop() : context.go('/games'),
       onRules: _rules,
-      bottom:
-          keyboard
-              ? null
-              : SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  key: const ValueKey('who-start'),
-                  onPressed: _start,
-                  icon: const Icon(
-                    Icons.play_arrow_rounded,
-                    color: Colors.white,
+      bottom: keyboard
+          ? null
+          : SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const ValueKey('who-start'),
+                onPressed: _start,
+                icon: const Icon(Icons.play_arrow_rounded, color: Colors.white),
+                label: const Text('Oyunu Başlat', textAlign: TextAlign.center),
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF46309B),
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 56),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 14,
                   ),
-                  label: const Text(
-                    'Oyunu Başlat',
-                    textAlign: TextAlign.center,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(24),
                   ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF46309B),
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size(0, 56),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 14,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    textStyle: theme.textTheme.titleMedium,
-                  ),
+                  textStyle: theme.textTheme.titleMedium,
                 ),
               ),
+            ),
       body: SingleChildScrollView(
         key: const PageStorageKey('who-setup-scroll'),
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
@@ -266,13 +255,12 @@ class _WhoScreenState extends ConsumerState<WhoScreen> {
                         IconButton.filledTonal(
                           key: const ValueKey('who-minus'),
                           tooltip: 'Oyuncu azalt',
-                          onPressed:
-                              _count == 2
-                                  ? null
-                                  : () {
-                                    FocusScope.of(context).unfocus();
-                                    setState(() => _count--);
-                                  },
+                          onPressed: _count == 2
+                              ? null
+                              : () {
+                                  FocusScope.of(context).unfocus();
+                                  setState(() => _count--);
+                                },
                           icon: const Icon(Icons.remove_rounded),
                         ),
                         Expanded(
@@ -285,13 +273,12 @@ class _WhoScreenState extends ConsumerState<WhoScreen> {
                         IconButton.filledTonal(
                           key: const ValueKey('who-plus'),
                           tooltip: 'Oyuncu artır',
-                          onPressed:
-                              _count == 20
-                                  ? null
-                                  : () {
-                                    FocusScope.of(context).unfocus();
-                                    setState(() => _count++);
-                                  },
+                          onPressed: _count == 20
+                              ? null
+                              : () {
+                                  FocusScope.of(context).unfocus();
+                                  setState(() => _count++);
+                                },
                           icon: const Icon(Icons.add_rounded),
                         ),
                       ],
@@ -317,22 +304,19 @@ class _WhoScreenState extends ConsumerState<WhoScreen> {
                               selected: _duration == option,
                               child: OutlinedButton(
                                 key: ValueKey('who-duration-${option.seconds}'),
-                                onPressed:
-                                    () => setState(() => _duration = option),
+                                onPressed: () =>
+                                    setState(() => _duration = option),
                                 style: OutlinedButton.styleFrom(
-                                  backgroundColor:
-                                      _duration == option
-                                          ? colors.primaryContainer
-                                          : colors.surfaceContainerLow,
-                                  foregroundColor:
-                                      _duration == option
-                                          ? colors.onPrimaryContainer
-                                          : colors.onSurfaceVariant,
+                                  backgroundColor: _duration == option
+                                      ? colors.primaryContainer
+                                      : colors.surfaceContainerLow,
+                                  foregroundColor: _duration == option
+                                      ? colors.onPrimaryContainer
+                                      : colors.onSurfaceVariant,
                                   side: BorderSide(
-                                    color:
-                                        _duration == option
-                                            ? colors.primary
-                                            : colors.outlineVariant,
+                                    color: _duration == option
+                                        ? colors.primary
+                                        : colors.outlineVariant,
                                     width: _duration == option ? 1.5 : 1,
                                   ),
                                   shape: RoundedRectangleBorder(
@@ -380,14 +364,13 @@ class _WhoScreenState extends ConsumerState<WhoScreen> {
                             child: Text('$target puan'),
                           ),
                           selected: _targetScore == target,
-                          onSelected:
-                              (_) => setState(() => _targetScore = target),
+                          onSelected: (_) =>
+                              setState(() => _targetScore = target),
                           selectedColor: colors.primaryContainer,
                           side: BorderSide(
-                            color:
-                                _targetScore == target
-                                    ? colors.primary
-                                    : colors.outlineVariant,
+                            color: _targetScore == target
+                                ? colors.primary
+                                : colors.outlineVariant,
                           ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(16),
