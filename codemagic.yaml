@@ -27,3 +27,21 @@ workflows:
       - build/ipad_screenshots/*.png
       - build/ipad_screenshots/*.json
       - build/ipad_screenshots.zip
+  ios-denied-qa-compile:
+    name: ios-denied-qa-compile
+    instance_type: mac_mini_m2
+    max_build_duration: 25
+    environment:
+      flutter: 3.38.10
+      xcode: 26.6
+      cocoapods: default
+    scripts:
+      - name: Verify and compile unsigned iOS device Debug QA candidate
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          python3 tool/ios_denied_qa_compile.py --root "$CM_BUILD_DIR" --source-commit "${CM_COMMIT:?Select the QA candidate commit}"
+    artifacts:
+      - build/ios_denied_qa_compile/*.json
+      - build/ios_denied_qa_compile/*.txt
+      - build/ios_denied_qa_compile/*.log

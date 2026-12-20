@@ -9,6 +9,8 @@ import 'ad_units.dart';
 import 'ads_service.dart';
 import 'ads_diagnostics.dart';
 import 'ios_tracking_consent.dart';
+import 'ios_ad_policy.dart';
+import 'ios_denied_qa.dart';
 
 final adsServiceProvider = Provider<AdsService>((ref) {
   const testDevices = kReleaseMode
@@ -24,6 +26,8 @@ final adsServiceProvider = Provider<AdsService>((ref) {
         .where((id) => id.isNotEmpty)
         .toList(),
     diagnostics: diagnostics,
+    qa: qa,
+    deniedQa: iosDeniedQaRequested,
   );
   // Flutter's visual platform can be overridden by tests and themes.
   final platform = kIsWeb
@@ -56,8 +60,25 @@ void _logAdQa(String message) {
   if (kDebugMode) debugPrint('OynikaAds: $message');
 }
 
-class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
-  GoogleAdsBackend(this.testDevices, {this.diagnostics});
+class GoogleAdsBackend
+    implements AdsBackend, AdsPrivacyBackend, AdsInspectorBackend {
+  GoogleAdsBackend(
+    this.testDevices, {
+    this.diagnostics,
+    bool qa = false,
+    bool deniedQa = false,
+  }) : _qa = qa,
+       _deniedQa = deniedQa;
+  final bool _qa;
+  final bool _deniedQa;
+  bool _npaSession = false;
+  bool _pptApplied = false;
+  bool _sdkInitialized = false;
+  String? _nativeSnapshot;
+  IosAdMode _mode = IosAdMode.disabled;
+  bool get deniedQaEnabled =>
+      isIOS &&
+      deniedQaAllowed(debug: kDebugMode, qa: _qa, requested: _deniedQa);
   final AdsDiagnostics? diagnostics;
   final List<String> testDevices;
   final _tracking = IosTrackingConsent();
@@ -69,19 +90,32 @@ class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
   Future<String?> privacyRevision() async {
     if (!isIOS) return 'android';
     final snapshot = await _tracking.snapshot();
+    _nativeSnapshot = snapshot;
+    if (deniedQaEnabled &&
+        snapshot != null &&
+        (snapshot.startsWith('denied:') ||
+            snapshot.startsWith('restricted:'))) {
+      _npaSession = true;
+    }
     diagnostics?.set(
       AdQaField.tracking,
       snapshot?.split(':').first ?? 'unknown',
     );
-    return _consentFlowComplete &&
-            snapshot != null &&
-            snapshot.startsWith('authorized:')
-        ? snapshot
-        : null;
+    final policy = IosAdPolicy.evaluate(
+      consentFlowComplete: _consentFlowComplete,
+      trackingSnapshot: snapshot,
+      debugQaCandidate: deniedQaEnabled,
+      sessionNpa: _npaSession,
+    );
+    _mode = policy.mode;
+    diagnostics?.set(AdQaField.policy, '${policy.mode.name}/${policy.reason}');
+    return policy.revision;
   }
 
   @visibleForTesting
-  AdRequest get adRequest => const AdRequest();
+  AdRequest get adRequest => deniedQaEnabled && _npaSession
+      ? const AdRequest(nonPersonalizedAds: true)
+      : const AdRequest();
 
   @visibleForTesting
   bool get isIOS => Platform.isIOS;
@@ -196,11 +230,23 @@ class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
         RequestConfiguration(testDeviceIds: testDevices),
       );
     }
+    // Native configuration is asynchronous: authorization may have been revoked
+    // while it was pending. Do not start the SDK using the earlier decision.
+    if (isIOS && !await canRequestAds()) {
+      throw StateError('iOS consent changed before SDK initialization');
+    }
+    if (deniedQaEnabled && _npaSession) {
+      await _applyQaPrivacy();
+      if (!await canRequestAds()) {
+        throw StateError('Consent changed while applying QA controls');
+      }
+    }
     final pending = _sdkInitialization ??= MobileAds.instance
         .initialize()
         .then<void>((_) {});
     try {
       await pending;
+      _sdkInitialized = true;
     } catch (_) {
       if (identical(_sdkInitialization, pending)) _sdkInitialization = null;
       rethrow;
@@ -209,7 +255,17 @@ class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
 
   @override
   Future<InterstitialPlacement?> loadInterstitial(String unit) async {
+    // No production or Android ad unit is accepted by the iOS experiment.
+    if (deniedQaEnabled && unit != iosQaInterstitialUnit) return null;
+    if (deniedQaEnabled && !_sdkInitialized) return null;
     if (!await canRequestAds()) return null;
+    // The SDK can already be initialized when ATT changes in system settings.
+    // Apply the stricter session configuration before a new request as well.
+    if (deniedQaEnabled && _npaSession && !_pptApplied) {
+      await _applyQaPrivacy();
+      if (!await canRequestAds()) return null;
+    }
+    if (_mode == IosAdMode.qaCandidate && !_pptApplied) return null;
     final result = Completer<InterstitialPlacement?>();
     try {
       await InterstitialAd.load(
@@ -249,6 +305,58 @@ class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
       }
       return null;
     }
+  }
+
+  Future<void> _applyQaPrivacy() async {
+    _pptApplied = false;
+    diagnostics?.set(
+      AdQaField.privacyControls,
+      'FPF ID kapalı; PPT doğrulanıyor',
+    );
+    try {
+      final applied = await IosTrackingConsent.channel
+          .invokeMethod<bool>('configureDeniedQa', {
+            'expectedSnapshot': _nativeSnapshot,
+          })
+          .timeout(const Duration(seconds: 3));
+      if (applied != true) {
+        throw StateError('Native QA privacy controls unavailable');
+      }
+    } catch (_) {
+      diagnostics?.set(
+        AdQaField.privacyControls,
+        'Native QA kontrolü başarısız; reklam kapalı',
+      );
+      rethrow;
+    }
+    _pptApplied = true;
+    diagnostics?.set(
+      AdQaField.privacyControls,
+      'FPF ID kapalı; PPT disabled; NPA; yalnız test',
+    );
+  }
+
+  @override
+  bool get supportsAdInspector => deniedQaEnabled;
+
+  @override
+  Future<void> openAdInspector() async {
+    if (!deniedQaEnabled || !_sdkInitialized || !await canRequestAds()) return;
+    if (_mode == IosAdMode.qaCandidate && !_pptApplied) return;
+    final done = Completer<void>();
+    MobileAds.instance.openAdInspector((error) {
+      if (error == null) {
+        if (!done.isCompleted) done.complete();
+      } else {
+        diagnostics?.event(
+          'Ad Inspector: ${safeAdError(error.domain ?? 'other', int.tryParse(error.code ?? ''), error.message ?? '')}',
+        );
+        if (!done.isCompleted) {
+          done.completeError(StateError('Ad Inspector unavailable'));
+        }
+      }
+    });
+    await done.future.timeout(const Duration(minutes: 5));
   }
 }
 

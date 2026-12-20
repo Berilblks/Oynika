@@ -12,12 +12,13 @@ import 'package:oynika/core/ads/google_ads_backend.dart';
 class _Backend extends GoogleAdsBackend {
   _Backend(this.ios) : super(['test-device']);
   final bool ios;
+  bool allowed = true;
 
   @override
   bool get isIOS => ios;
 
   @override
-  Future<bool> canRequestAds() async => true;
+  Future<bool> canRequestAds() async => allowed;
 }
 
 void main() {
@@ -79,6 +80,27 @@ void main() {
       'MobileAds#initialize',
     ]);
   });
+
+  test(
+    'Revocation while privacy configuration waits blocks SDK start',
+    () async {
+      privacyGate = Completer<void>();
+      final backend = _Backend(true);
+      final pending = backend.initialize();
+      final rejected = expectLater(pending, throwsStateError);
+      await Future<void>.delayed(Duration.zero);
+      backend.allowed = false;
+      privacyGate!.complete();
+      await rejected;
+      expect(calls.any((c) => c.method == 'MobileAds#initialize'), isFalse);
+      backend.allowed = true;
+      await backend.initialize();
+      expect(
+        calls.where((c) => c.method == 'MobileAds#initialize'),
+        hasLength(1),
+      );
+    },
+  );
 
   test(
     'Successful SDK initialization is not repeated after consent refresh',

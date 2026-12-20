@@ -26,6 +26,16 @@ class AdsQaScreen extends ConsumerWidget {
                 'tutulur. Test düğmeleri oyun sayacını artırmaz.',
               ),
               const SizedBox(height: 16),
+              if (ads.qaInspectorSupported) ...[
+                const Text(
+                  'Deneysel iOS adayı: yalnız debug ve test reklamları. '
+                  'Takip yokluğu veya Apple onayı doğrulanmış değildir.',
+                ),
+                OutlinedButton(
+                  onPressed: ads.qaCanInspect ? ads.inspectQaAds : null,
+                  child: const Text('Ad Inspector aç'),
+                ),
+              ],
               for (final field in AdQaField.values)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),

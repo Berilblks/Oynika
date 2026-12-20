@@ -26,6 +26,11 @@ abstract interface class AdsPrivacyBackend {
   Future<String?> privacyRevision();
 }
 
+abstract interface class AdsInspectorBackend {
+  bool get supportsAdInspector;
+  Future<void> openAdInspector();
+}
+
 typedef AdsStatus = ({bool ready, bool privacyOptions, bool busy});
 
 class AdsService {
@@ -152,6 +157,28 @@ class AdsService {
       _status.value.ready &&
       _interstitial != null &&
       _intervalReady;
+
+  bool get qaInspectorSupported =>
+      qaEnabled &&
+      _backend is AdsInspectorBackend &&
+      (_backend as AdsInspectorBackend).supportsAdInspector;
+  bool get qaCanInspect =>
+      qaCanLoad && _status.value.ready && qaInspectorSupported;
+
+  Future<void> inspectQaAds() async {
+    if (!qaCanInspect) return;
+    _showing = true;
+    try {
+      if (!await _backend.canRequestAds() || !await _privacyMatches()) return;
+      await (_backend as AdsInspectorBackend).openAdInspector();
+    } catch (_) {
+      diagnostics?.event('Ad Inspector açılamadı veya tamamlanamadı');
+    } finally {
+      _showing = false;
+      // Inspector may change regional privacy choices. Never reuse its cache.
+      if (!_disposed) await _refreshConsent();
+    }
+  }
 
   /// Explicit requests are rate limited. Resume retries are capped per session.
   Future<bool> retryConsent({bool automatic = false}) async {
