@@ -14,6 +14,7 @@ class IosAdPolicy {
     required bool consentFlowComplete,
     required String? trackingSnapshot,
     bool debugQaCandidate = false,
+    bool testflightQaCandidate = false,
     bool sessionNpa = false,
   }) {
     if (!consentFlowComplete) {
@@ -24,6 +25,14 @@ class IosAdPolicy {
     ).firstMatch(trackingSnapshot ?? '');
     if (match == null) {
       return const IosAdPolicy._(IosAdMode.disabled, 'invalidSnapshot', null);
+    }
+    if (testflightQaCandidate &&
+        const ['authorized', 'denied', 'restricted'].contains(match.group(1))) {
+      return IosAdPolicy._(
+        IosAdMode.qaCandidate,
+        'testflightTestAdsOnly',
+        '$trackingSnapshot|testflight-qa-npa',
+      );
     }
     switch (match.group(1)) {
       case 'authorized':

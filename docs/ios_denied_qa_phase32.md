@@ -10,6 +10,33 @@ production policy, Android behavior, game opportunities and cooldown remain
 unchanged. The existing iPad workflow block is unchanged; production Workflow
 Editor settings are not edited by this work.
 
+## Completed Codemagic compile verification (user-supplied evidence)
+
+The user subsequently reported the successful Codemagic execution below. This
+updates the preparation-time status; it does not claim a local Windows native
+build or an independently downloaded/verified artifact.
+
+| Evidence | Reported result |
+| --- | --- |
+| Build ID | `6b27c3006ab779f54a446573` |
+| Branch | `qa/ios-denied-ads` |
+| Source commit | `d6626c1e3f43017367c2201bd49ee68bd1394455` |
+| report.json status | PASS |
+| Flutter | 3.38.10 |
+| Google Mobile Ads native SDK | 13.13.0 |
+| UMP native SDK | 3.1.0 |
+| Configuration / platform | Debug / iphoneos |
+| Swift DEBUG / architecture | enabled / arm64 |
+| debug_bridge_marker_present | true |
+| Three QA dart-defines / official Google test unit | correct |
+| runtime_verified / signed / published | false / false / false |
+
+**Phase 3.2 native compile: PASS, according to the supplied report.json results.**
+The candidate native branch containing PPT and coarse-location API calls compiled.
+Runtime property readback, consent transitions, SDK network/storage behavior and
+physical iPhone ad display remain unverified. No installable, signed IPA or
+TestFlight upload is established by this compile result.
+
 ## Workflow
 
 - macOS M2 worker; Flutter **3.38.10**; Xcode **26.6**; CocoaPods available on worker.
@@ -21,7 +48,8 @@ Editor settings are not edited by this work.
   package upgrade or `pod update`). Record actual resolved GMA/UMP versions.
 - Accept GMA 13.x >= 13.13.0 and UMP 3.x >= 3.1.0 (Build 7 baseline); stop on
   older or new-major versions for review. These are validation bounds, not a
-  claim that this unexecuted build has already resolved those versions.
+  claim about every future build. The execution reported above resolved
+  GMA 13.13.0 / UMP 3.1.0.
 - Build explicitly uses `flutter build ios --debug --no-codesign --no-pub`,
   `--target=lib/main.dart`, plus exactly:
 
@@ -111,8 +139,9 @@ Physical-device Debug launch/debugger connectivity remains a later phase.
 Run portable helper tests (including mocked process orchestration), existing
 screenshot/static tests, relevant Flutter ad/ATT regression tests,
 `fvm flutter analyze` and `git diff --check`.
-Actual native compilation, dependency resolution and runtime iPhone validation
-remain **MANUAL CHECK REQUIRED** until an authorized Codemagic execution.
+The native compilation and dependency-resolution check has now passed according
+to the user-supplied Codemagic result above. Runtime iPhone validation remains
+**MANUAL CHECK REQUIRED**.
 
 Preparation results on Windows:
 
@@ -122,7 +151,8 @@ Preparation results on Windows:
   (18 QA helper, 30 screenshot, 6 static).
 - `git diff --check`: PASS. Git's CRLF conversion notices are not whitespace failures.
 - Existing screenshot workflow content: unchanged, verified by regression check.
-- No native iOS build or runtime result is claimed.
+- At preparation time no native build had run. The later Codemagic result is
+  recorded separately above; no runtime result is claimed.
 
 ## References
 

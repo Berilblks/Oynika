@@ -121,7 +121,7 @@ class QaCompileTests(unittest.TestCase):
                          original.replace("\r\n", "\n").split("  ios-denied-qa-compile:")[0])
 
     def test_workflow_manual_unsigned_without_publishing(self):
-        workflow = (ROOT / "codemagic.yaml").read_text().split("  ios-denied-qa-compile:")[1]
+        workflow = (ROOT / "codemagic.yaml").read_text().split("  ios-denied-qa-compile:")[1].split("  ios-denied-qa-testflight:")[0]
         for forbidden in ("publishing:", "triggering:", "ios_signing:", "app_store_connect:"):
             self.assertNotIn(forbidden, workflow)
         self.assertIn("flutter: 3.38.10", workflow)

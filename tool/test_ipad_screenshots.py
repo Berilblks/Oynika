@@ -295,7 +295,7 @@ class CaptureTests(unittest.TestCase):
         import yaml
         root = Path(__file__).resolve().parents[1]
         workflow = yaml.safe_load((root / "codemagic.yaml").read_text())["workflows"]
-        self.assertEqual(set(workflow), {"ipad-store-screenshots", "ios-denied-qa-compile"})
+        self.assertEqual(set(workflow), {"ipad-store-screenshots", "ios-denied-qa-compile", "ios-denied-qa-testflight"})
         settings = workflow["ipad-store-screenshots"]
         self.assertNotIn("triggering", settings)
         self.assertNotIn("publishing", settings)

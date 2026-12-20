@@ -23,7 +23,8 @@ class AdsQaScreen extends ConsumerWidget {
             children: [
               const Text(
                 'Bu kayıtlar yalnızca bu uygulama oturumunda cihaz belleğinde '
-                'tutulur. Test düğmeleri oyun sayacını artırmaz.',
+                'tutulur. Test düğmeleri oyun sayacını artırmaz. '
+                'Test reklamının görünmesi, takip yapılmadığının kanıtı değildir.',
               ),
               const SizedBox(height: 16),
               if (ads.qaInspectorSupported) ...[

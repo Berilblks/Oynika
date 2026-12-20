@@ -1,0 +1,5 @@
+#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release-iosadsqa.xcconfig"
+#include "Generated.xcconfig"
+// Identity and UMP remain the existing Oynika app; isolation is build-scoped.
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) OYNIKA_INTERNAL_ADS_QA
+FLUTTER_BUILD_MODE = release

@@ -45,3 +45,26 @@ workflows:
       - build/ios_denied_qa_compile/*.json
       - build/ios_denied_qa_compile/*.txt
       - build/ios_denied_qa_compile/*.log
+  ios-denied-qa-testflight:
+    name: ios-denied-qa-testflight
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      flutter: 3.38.10
+      xcode: 26.6
+      cocoapods: default
+      groups:
+        - oynika_ios_ads_qa
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.oynika.app
+    scripts:
+      - name: Build INTERNAL-ONLY Oynika QA artifact (no upload)
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          python3 tool/ios_testflight_qa.py --root "$CM_BUILD_DIR" --source-commit "${CM_COMMIT:?Select the QA candidate commit}"
+    artifacts:
+      - build/ios_testflight_qa/verified-qa.ipa
+      - build/ios_testflight_qa/report.json
+      - build/ios_testflight_qa/*.log

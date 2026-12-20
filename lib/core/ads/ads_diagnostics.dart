@@ -6,6 +6,7 @@ final adsQaEnabledProvider = Provider<bool>(
 );
 
 enum AdQaField {
+  variant('QA derleme kimliği'),
   unitType('Reklam birimi türü'),
   umpUpdate('UMP güncellemesi'),
   consent('ConsentStatus'),
