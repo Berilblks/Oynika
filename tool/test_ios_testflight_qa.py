@@ -46,8 +46,17 @@ def settings():
         "INFOPLIST_FILE": "Runner/Info-AdsQA.plist", "CODE_SIGN_IDENTITY": "Apple Distribution"}}]
 
 
+def baseline():
+    reviewed = json.loads((ROOT / "tool/fixtures/ios_build7_keychain_baseline.json").read_text())
+    original_team = reviewed["signed_entitlements"]["com.apple.developer.team-identifier"]
+    return json.loads(json.dumps(reviewed).replace(original_team, TEAM))
+
+
 def write_source(root):
     (root / "ios/Runner").mkdir(parents=True, exist_ok=True)
+    fixture = root / "tool/fixtures/ios_build7_keychain_baseline.json"
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    fixture.write_text(json.dumps(baseline()))
     for name in ("Info.plist", "Info-AdsQA.plist"):
         (root / "ios/Runner" / name).write_bytes((ROOT / "ios/Runner" / name).read_bytes())
 
@@ -84,6 +93,11 @@ class TestflightQaTests(unittest.TestCase):
             report = json.loads((Path(path) / "build/ios_testflight_qa/report.json").read_text())
             self.assertEqual(report["status"], "FAIL")
             self.assertFalse(report["uploaded"])
+            diagnostic = json.loads((Path(path) / "build/ios_testflight_qa/entitlements-summary.json").read_text())
+            self.assertEqual(diagnostic["status"], "NOT_RUN")
+            self.assertEqual(diagnostic["failed_stage"], "preflight")
+            self.assertIsNone(diagnostic["signed_application"])
+            self.assertIsNone(diagnostic["rejected"])
             self.assertFalse((Path(path) / "build/ios_testflight_qa/verified-qa.ipa").exists())
 
     def test_export_internal_only_local_destination_and_qa_profile(self):
@@ -128,18 +142,22 @@ class TestflightQaTests(unittest.TestCase):
                 qa.validate_info(bad, APP, "1", "1.0.0")
 
     def test_new_shared_containers_debug_and_unexpected_identity_forbidden(self):
-        valid = {"application-identifier": TEAM + "." + qa.BUNDLE, "get-task-allow": False}
-        qa.validate_entitlements(valid, TEAM)
+        reference = baseline()
+        valid = dict(reference["signed_entitlements"])
+        profile = reference["profile"]
+        qa.compare_entitlements(valid, profile, TEAM, reference)
         for change in ({"get-task-allow": True}, {"application-identifier": TEAM + ".com.oynika.other"},
                        {"com.apple.security.application-groups": ["group.production"]},
                        {"com.apple.developer.icloud-container-identifiers": ["iCloud.production"]},
-                       {"keychain-access-groups": [TEAM + ".com.oynika.other"]}):
+                       {"keychain-access-groups": [TEAM + ".com.oynika.other"]},
+                       {"keychain-access-groups": [TEAM + ".*"]},
+                       {"keychain-access-groups": [TEAM + ".com.oynika.app", "com.apple.token"]}):
             with self.subTest(change=change), self.assertRaises(ValueError):
-                qa.validate_entitlements({**valid, **change}, TEAM)
-        wildcard = {**valid, "keychain-access-groups": [TEAM + ".*"]}
-        qa.validate_entitlements(wildcard, TEAM, profile=True)
-        with self.assertRaises(ValueError):
-            qa.validate_entitlements(wildcard, TEAM)
+                qa.compare_entitlements({**valid, **change}, profile, TEAM, reference)
+        # Profile token/wildcard permission does not add either to the signed app.
+        result = qa.compare_entitlements(valid, profile, TEAM, reference)
+        self.assertTrue(result["profile_standard_token_permission"])
+        self.assertFalse(result["signed_app_claims_token"])
 
     def test_existing_xcode_configurations_scheme_and_production_plist_unchanged(self):
         current = (ROOT / "ios/Runner.xcodeproj/project.pbxproj").read_text()
@@ -185,7 +203,13 @@ class TestflightQaTests(unittest.TestCase):
         old = yaml.safe_load(subprocess.check_output(["git", "show", "HEAD:codemagic.yaml"], cwd=ROOT))
         current = yaml.safe_load((ROOT / "codemagic.yaml").read_text())
         for name, config in old["workflows"].items():
-            self.assertEqual(config, current["workflows"][name])
+            if name != "ios-denied-qa-testflight":
+                self.assertEqual(config, current["workflows"][name])
+            else:
+                self.assertEqual({k:v for k,v in config.items() if k != "artifacts"},
+                                 {k:v for k,v in current["workflows"][name].items() if k != "artifacts"})
+                self.assertEqual(set(current["workflows"][name]["artifacts"]),
+                                 set(config["artifacts"]) | {"build/ios_testflight_qa/entitlements-summary.json"})
         config = current["workflows"]["ios-denied-qa-testflight"]
         self.assertNotIn("triggering", config)
         self.assertNotIn("publishing", config)
@@ -206,13 +230,15 @@ class TestflightQaTests(unittest.TestCase):
         self.assertIn("!testflightQaIntent && deniedQaEnabled", backend)
         self.assertIn("unit != iosQaInterstitialUnit", backend)
 
-    def exercise_build(self, *, unsafe_export=False, marker=True):
+    def exercise_build(self, *, unsafe_export=False, marker=True, signed_groups=None, profile_groups=None, extraction_error=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             write_source(root)
             (root / "ios/Flutter").mkdir(parents=True)
             commands = []
-            entitlements = {"application-identifier": TEAM + "." + qa.BUNDLE, "get-task-allow": False}
+            entitlements = dict(baseline()["signed_entitlements"])
+            if signed_groups is not None:
+                entitlements["keychain-access-groups"] = signed_groups
 
             def run(command, **kwargs):
                 commands.append(command)
@@ -263,7 +289,12 @@ class TestflightQaTests(unittest.TestCase):
                 elif command[:2] == ["codesign", "-d"]:
                     return subprocess.CompletedProcess(command, 0, stdout=plistlib.dumps(entitlements))
                 elif command[0] == "security":
-                    profile = {"Entitlements": entitlements, "ExpirationDate": datetime.now() + timedelta(days=30)}
+                    if extraction_error:
+                        raise subprocess.CalledProcessError(1, command)
+                    profile = baseline()["profile"]
+                    profile["ExpirationDate"] = datetime.now() + timedelta(days=30)
+                    if profile_groups is not None:
+                        profile["Entitlements"]["keychain-access-groups"] = profile_groups
                     return subprocess.CompletedProcess(command, 0, stdout=plistlib.dumps(profile))
                 if "stdout" in kwargs:
                     kwargs["stdout"].write(text)
@@ -275,30 +306,67 @@ class TestflightQaTests(unittest.TestCase):
                 result = qa.main()
             output = root / "build/ios_testflight_qa"
             report = json.loads((output / "report.json").read_text())
-            return result, report, commands, (output / "verified-qa.ipa").exists()
+            diagnostics = json.loads((output / "entitlements-summary.json").read_text())
+            return result, report, commands, (output / "verified-qa.ipa").exists(), diagnostics
 
     def test_mocked_signed_internal_only_artifact_is_not_uploaded(self):
-        result, report, commands, exists = self.exercise_build()
+        result, report, commands, exists, diagnostics = self.exercise_build()
         self.assertEqual(result, 0)
         self.assertTrue(exists)
         self.assertTrue(report["signed"])
         self.assertTrue(report["internal_only_export"])
+        self.assertEqual(diagnostics["status"], "PASS")
+        self.assertTrue(diagnostics["comparison"]["access_preserved"])
         self.assertFalse(report["uploaded"])
         self.assertFalse(report["runtime_verified"])
         self.assertFalse(any(command[0] in ("app-store-connect", "xcrun", "altool") for command in commands))
 
     def test_unsafe_export_stops_before_archive(self):
-        result, report, commands, exists = self.exercise_build(unsafe_export=True)
+        result, report, commands, exists, _ = self.exercise_build(unsafe_export=True)
         self.assertEqual(result, 1)
         self.assertFalse(exists)
         self.assertFalse(any(command[:3] == ["flutter", "build", "ipa"] for command in commands))
         self.assertIn("destination", report["error"])
 
     def test_wrong_native_branch_does_not_become_a_verified_artifact(self):
-        result, report, _, exists = self.exercise_build(marker=False)
+        result, report, _, exists, _ = self.exercise_build(marker=False)
         self.assertEqual(result, 1)
         self.assertFalse(exists)
         self.assertIn("native branch missing", report["error"])
+
+    def test_signed_rejection_preserves_both_summaries_and_completed_stage_results(self):
+        result, report, _, exists, diagnostics = self.exercise_build(
+            signed_groups=[TEAM + ".com.oynika.app", "com.apple.token"])
+        self.assertEqual(result, 1)
+        self.assertFalse(exists)
+        self.assertTrue(report["signed"])
+        self.assertTrue(report["signature_verified"])
+        self.assertTrue(report["internal_only_export"])
+        self.assertFalse(report["entitlements_verified"])
+        self.assertEqual(report["failed_stage"], "signed-application")
+        self.assertEqual(report["rejected_entitlement"]["value"], "com.apple.token")
+        self.assertEqual(diagnostics["status"], "FAIL")
+        self.assertIsNotNone(diagnostics["signed_application"])
+        self.assertIsNotNone(diagnostics["provisioning_profile"])
+        self.assertEqual(diagnostics["rejected"]["value"], "com.apple.token")
+
+    def test_profile_rejection_has_distinct_stage_and_exact_bounded_value(self):
+        result, report, _, exists, diagnostics = self.exercise_build(profile_groups=["FOREIGN123.*"])
+        self.assertEqual(result, 1)
+        self.assertFalse(exists)
+        self.assertEqual(report["failed_stage"], "provisioning-profile")
+        self.assertEqual(diagnostics["rejected"]["value"], "FOREIGN123.*")
+        self.assertTrue(report["signed"])
+
+    def test_profile_extraction_error_still_writes_partial_diagnostic_artifact(self):
+        result, report, _, exists, diagnostics = self.exercise_build(extraction_error=True)
+        self.assertEqual(result, 1)
+        self.assertFalse(exists)
+        self.assertEqual(report["failed_stage"], "profile-entitlements-extraction")
+        self.assertEqual(diagnostics["status"], "FAIL")
+        self.assertIsNotNone(diagnostics["signed_application"])
+        self.assertIsNone(diagnostics["provisioning_profile"])
+        self.assertIsNone(diagnostics["rejected"])
 
 
 if __name__ == "__main__":

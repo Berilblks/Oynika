@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "bundle": "com.oynika.app",
+  "version": "1.0.0",
+  "build": "7",
+  "ipa_sha256": "774ccc9f5280463bd3747e3815d7728abf108d72e16f23cef7c8019c034cbb27",
+  "extraction": "Read-only XML entitlements from Mach-O signature and embedded profile plist. No native signature/CMS verification performed on Windows.",
+  "source_signature_verified": false,
+  "signed_entitlements": {
+    "application-identifier": "MD4K9HY4UP.com.oynika.app",
+    "com.apple.developer.team-identifier": "MD4K9HY4UP",
+    "get-task-allow": false
+  },
+  "profile": {
+    "TeamIdentifier": ["MD4K9HY4UP"],
+    "ApplicationIdentifierPrefix": ["MD4K9HY4UP"],
+    "Entitlements": {
+      "application-identifier": "MD4K9HY4UP.com.oynika.app",
+      "com.apple.developer.team-identifier": "MD4K9HY4UP",
+      "keychain-access-groups": ["MD4K9HY4UP.*", "com.apple.token"],
+      "get-task-allow": false
+    }
+  }
+}

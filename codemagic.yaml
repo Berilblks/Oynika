@@ -67,4 +67,5 @@ workflows:
     artifacts:
       - build/ios_testflight_qa/verified-qa.ipa
       - build/ios_testflight_qa/report.json
+      - build/ios_testflight_qa/entitlements-summary.json
       - build/ios_testflight_qa/*.log

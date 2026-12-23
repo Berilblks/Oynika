@@ -16,6 +16,8 @@ import zipfile
 from datetime import datetime, timezone
 
 from ios_denied_qa_compile import FLUTTER, FLUTTER_METADATA, require, validate_source, validate_versions
+from ios_keychain_validation import (EntitlementError, compare_entitlements, load_baseline,
+                                    profile_summary, selected_summary)
 
 BUNDLE = "com.oynika.app"
 FLAVOR = "iosAdsQa"
@@ -100,20 +102,6 @@ def validate_info(info, app, number, version):
     require(bool(info.get("NSUserTrackingUsageDescription")), "Missing ATT description.")
 
 
-def validate_entitlements(entitlements, team, *, profile=False):
-    require(entitlements.get("application-identifier") == team + "." + BUNDLE, "Unexpected signed app identifier.")
-    require(entitlements.get("get-task-allow", False) is False, "Debug entitlement forbidden.")
-    for key in ("com.apple.security.application-groups", "com.apple.developer.icloud-container-identifiers"):
-        require(not entitlements.get(key), "Shared production data capability forbidden.")
-    # Apple profiles can authorize TEAM.*; the SIGNED app may only request its
-    # existing app group. Profile permissions are not the effective entitlements.
-    permitted = {team + "." + BUNDLE}
-    if profile:
-        permitted.add(team + ".*")
-    require(set(entitlements.get("keychain-access-groups", [])) <= permitted,
-            "Shared keychain access forbidden.")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -126,7 +114,11 @@ def main():
     # Never publish a leftover artifact after a failed rerun.
     verified_ipa.unlink(missing_ok=True)
     report = {"status": "FAIL", "signed": False, "runtime_verified": False,
-              "uploaded": False, "internal_only_export": False}
+              "uploaded": False, "internal_only_export": False,
+              "signature_verified": False, "entitlements_verified": False, "stage": "preflight"}
+    entitlement_diagnostics = {"status": "NOT_RUN", "stage": "not_started",
+                               "signed_application": None, "provisioning_profile": None,
+                               "rejected": None}
     env = dict(os.environ)
     for key in ("DART_DEFINES", "FLUTTER_BUILD_ARGS", "FLUTTER_BUILD_MODE", "XCODE_XCCONFIG_FILE"):
         env.pop(key, None)
@@ -135,6 +127,7 @@ def main():
             env.pop(key)
 
     def run(label, command, cwd=root):
+        report["stage"] = label
         with (out / f"{label}.log").open("w", encoding="utf-8") as log, \
              (out / f"{label}-stderr.log").open("w", encoding="utf-8") as errors:
             process = subprocess.run(command, cwd=cwd, env=env, stdout=log, stderr=errors, text=True)
@@ -143,6 +136,13 @@ def main():
 
     try:
         app, number, team = validate_inputs(env, existing_app_id(root))
+        baseline = load_baseline(root / "tool/fixtures/ios_build7_keychain_baseline.json")
+        entitlement_diagnostics["baseline"] = {
+            "version": baseline["version"], "build": baseline["build"],
+            "ipa_sha256": baseline["ipa_sha256"],
+            "source_signature_verified": baseline.get("source_signature_verified", False),
+            "signed_application": selected_summary(baseline["signed_entitlements"]),
+        }
         version_name = env["OYNIKA_QA_VERSION"]
         require(platform.system() == "Darwin", "Codemagic macOS worker required.")
         sha = run("source", ["git", "rev-parse", "HEAD"]).strip()
@@ -163,6 +163,7 @@ def main():
         run("signing", ["xcode-project", "use-profiles", "--project", "ios/Runner.xcodeproj",
             "--export-options-plist", str(export_path), "--custom-export-options=" + json.dumps(EXPORT)])
         validate_export(plistlib.loads(export_path.read_bytes()), team)
+        report["export_options_verified"] = True
         settings = json.loads(run("settings", ["xcodebuild", "-workspace", "Runner.xcworkspace",
             "-scheme", FLAVOR, "-configuration", CONFIGURATION, "-sdk", "iphoneos",
             "-destination", "generic/platform=iOS", "-showBuildSettings", "-json"], root / "ios"))
@@ -176,6 +177,8 @@ def main():
         validate_export(plistlib.loads(export_path.read_bytes()), team)
         ipas = list((root / "build/ios/ipa").glob("*.ipa"))
         require(len(ipas) == 1, "Expected exactly one fresh QA IPA.")
+        report["ipa_exported"] = True
+        report["internal_only_export"] = True  # verified options + completed export, not ASC distribution
         with tempfile.TemporaryDirectory(prefix="oynika-qa-") as directory:
             temp = Path(directory)
             with zipfile.ZipFile(ipas[0]) as archive:
@@ -200,15 +203,27 @@ def main():
                             "Native archive SDK version differs from Podfile.lock: " + sdk)
                     require((info_path.parent / "PrivacyInfo.xcprivacy").is_file(), "SDK privacy manifest missing: " + sdk)
             run("signature", ["codesign", "--verify", "--deep", "--strict", str(app_path)])
+            report["signed"] = True
+            report["signature_verified"] = True
             # Never place raw entitlements/profile contents (may contain device IDs)
             # in logs or artifacts. Inspect them in memory only.
-            ent = subprocess.run(["codesign", "-d", "--entitlements", ":-", str(app_path)],
+            report["stage"] = entitlement_diagnostics["stage"] = "signed-entitlements-extraction"
+            entitlement_diagnostics["status"] = "RUNNING"
+            ent = subprocess.run(["codesign", "-d", "--entitlements", ":-", "--xml", str(app_path)],
                                  capture_output=True, check=True).stdout
-            validate_entitlements(plistlib.loads(ent), team)
+            ent = plistlib.loads(ent)
+            entitlement_diagnostics["signed_application"] = selected_summary(ent)
+            report["stage"] = entitlement_diagnostics["stage"] = "profile-entitlements-extraction"
             profile = subprocess.run(["security", "cms", "-D", "-i", str(app_path / "embedded.mobileprovision")],
                                      capture_output=True, check=True).stdout
             profile = plistlib.loads(profile)
-            validate_entitlements(profile.get("Entitlements", {}), team, profile=True)
+            # Capture both bounded summaries BEFORE validation, including on failure.
+            entitlement_diagnostics["provisioning_profile"] = profile_summary(profile)
+            report["stage"] = entitlement_diagnostics["stage"] = "entitlement-validation"
+            entitlement_diagnostics["comparison"] = compare_entitlements(ent, profile, team, baseline)
+            entitlement_diagnostics.update(status="PASS", stage="entitlements-verified")
+            report["entitlements_verified"] = True
+            report["stage"] = "distribution-profile-validation"
             require(not profile.get("ProvisionedDevices") and not profile.get("ProvisionsAllDevices"),
                     "Development/Ad Hoc/Enterprise profile forbidden.")
             require(profile.get("ExpirationDate", datetime.min).replace(tzinfo=timezone.utc) > datetime.now(timezone.utc),
@@ -216,11 +231,23 @@ def main():
         shutil.copy2(ipas[0], verified_ipa)
         report.update(status="PASS", signed=True, internal_only_export=True,
                       bundle=BUNDLE, version=version_name, build=number, test_unit=UNIT,
-                      inspector=False, dart_defines=list(DEFINES))
+                      inspector=False, dart_defines=list(DEFINES), stage="verified-artifact")
     except Exception as error:
         report["error"] = str(error)
+        report["failed_stage"] = report["stage"]
+        if isinstance(error, EntitlementError):
+            entitlement_diagnostics.update(status="FAIL", stage=error.diagnostic["stage"],
+                                           rejected=error.diagnostic)
+            report["failed_stage"] = error.diagnostic["stage"]
+            report["rejected_entitlement"] = error.diagnostic
+        elif entitlement_diagnostics["status"] == "RUNNING":
+            entitlement_diagnostics["status"] = "FAIL"
+            entitlement_diagnostics["error"] = "Entitlement extraction/validation did not complete; inspect failed_stage."
         print("QA preparation/build stopped: " + str(error), file=sys.stderr)
     finally:
+        entitlement_diagnostics["source_commit"] = report.get("source_commit")
+        entitlement_diagnostics["failed_stage"] = report.get("failed_stage")
+        (out / "entitlements-summary.json").write_text(json.dumps(entitlement_diagnostics, indent=2) + "\n", encoding="utf-8")
         (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return 0 if report["status"] == "PASS" else 1
 
