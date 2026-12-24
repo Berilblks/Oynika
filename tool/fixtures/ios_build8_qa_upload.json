@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "source_build_id": "6b2c2d9e2ec2fb6a1d43e0e6",
+  "source_commit": "4da28dfe565c7baad9e77caa6d7121dfec5694d8",
+  "source_branch": "qa/ios-denied-ads",
+  "source_workflow": "ios-denied-qa-testflight",
+  "bundle": "com.oynika.app",
+  "version": "1.0.1",
+  "build": "8",
+  "ipa_name": "verified-qa.ipa",
+  "ipa_size": 35642164,
+  "ipa_sha256": "65a58550806a15191046f38cf83c9f509032bac2bd1dec7efa19d75302062f4a",
+  "hash_provenance": "Read-only SHA-256 of the user's downloaded Windows verified-qa.ipa; Info.plist identity, QA markers and TFInternalTestingOnly=true checked locally. Native signature verification requires macOS."
+}

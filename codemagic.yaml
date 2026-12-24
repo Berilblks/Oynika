@@ -69,3 +69,22 @@ workflows:
       - build/ios_testflight_qa/report.json
       - build/ios_testflight_qa/entitlements-summary.json
       - build/ios_testflight_qa/*.log
+  ios-denied-qa-upload:
+    name: ios-denied-qa-upload
+    instance_type: mac_mini_m2
+    max_build_duration: 15
+    integrations:
+      app_store_connect: Oynika Codemagic API
+    environment:
+      xcode: 26.6
+      groups:
+        - oynika_ios_ads_qa
+        - oynika_ios_ads_qa_upload
+    scripts:
+      - name: Verify existing Build 8 IPA and upload only (no build or review)
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          python3 tool/ios_qa_upload.py --root "$CM_BUILD_DIR"
+    artifacts:
+      - build/ios_qa_upload/upload-report.json
