@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "evidence": "ZIP paths and sizes read from the downloaded Oynika_2_artifacts.zip. API example follows official v3 schema; not a captured authenticated API response. No log/report contents, URLs or credentials copied.",
+  "source_build_id": "6b2c2d9e2ec2fb6a1d43e0e6",
+  "source_commit": "4da28dfe565c7baad9e77caa6d7121dfec5694d8",
+  "archive_name": "Oynika_2_artifacts.zip",
+  "archive_size": 18482,
+  "archive_sha256": "9f4c0c6dc32684c5c89b055bf791b9278248f5e5113811247a8cbbbd8f50a597",
+  "entries": [
+    {
+      "name": "build/",
+      "size": 0,
+      "directory": true
+    },
+    {
+      "name": "build/ios_testflight_qa/",
+      "size": 0,
+      "directory": true
+    },
+    {
+      "name": "build/ios_testflight_qa/archive-stderr.log",
+      "size": 0,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/archive.log",
+      "size": 1176,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/configure-stderr.log",
+      "size": 0,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/configure.log",
+      "size": 244,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/entitlements-summary.json",
+      "size": 2210,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/flutter-version-stderr.log",
+      "size": 0,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/flutter-version.log",
+      "size": 614,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/pods-stderr.log",
+      "size": 440,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/pods.log",
+      "size": 196,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/pub-stderr.log",
+      "size": 0,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/pub.log",
+      "size": 2423,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/report.json",
+      "size": 1678,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/settings-stderr.log",
+      "size": 0,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/settings.log",
+      "size": 49137,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/signature-stderr.log",
+      "size": 0,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/signature.log",
+      "size": 0,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/signing-stderr.log",
+      "size": 2563,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/signing.log",
+      "size": 0,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/source-stderr.log",
+      "size": 0,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/source.log",
+      "size": 41,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/tracked-state-stderr.log",
+      "size": 0,
+      "directory": false
+    },
+    {
+      "name": "build/ios_testflight_qa/tracked-state.log",
+      "size": 0,
+      "directory": false
+    }
+  ]
+}

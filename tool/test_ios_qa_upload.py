@@ -287,11 +287,19 @@ class UploadTests(unittest.TestCase):
             with self.assertRaises(ValueError) as error: qa.command(["codesign"], {})
         self.assertNotIn(sentinel.decode(), str(error.exception))
 
-    def exercise(self, *, fail=None):
+    def exercise(self, *, fail=None, packed=False):
         r, d = proofs(); m = metadata(); body = synthetic_ipa()
         # Synthetic bytes exercise the orchestration only. Native payload rules have independent tests above.
         sha = hashlib.sha256(body).hexdigest()
         docs = {"verified-qa.ipa": body, "report.json": json.dumps(r).encode(), "entitlements-summary.json": json.dumps(d).encode()}
+        if packed:
+            package = io.BytesIO()
+            with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as z:
+                for name in qa.REPORT_NAMES: z.writestr(qa.REPORT_DIRECTORY + name, docs.pop(name))
+            docs["Oynika_2_artifacts.zip"] = package.getvalue()
+            m["data"]["artifacts"] = [m["data"]["artifacts"][0],
+                {"name": "Oynika_2_artifacts.zip", "size_in_bytes": len(package.getvalue()), "type": "glob_matched",
+                 "short_lived_download_url": "https://api.codemagic.io/artifacts/Oynika_2_artifacts.zip"}]
         for a in m["data"]["artifacts"]: a["size_in_bytes"] = len(docs[a["name"]])
         e = env(); e["OYNIKA_QA_IPA_SHA256"] = sha
         calls = []
@@ -329,6 +337,16 @@ class UploadTests(unittest.TestCase):
             self.assertNotIn(forbidden, args)
         self.assertNotIn("OYNIKA_CODEMAGIC_API_TOKEN", clean)
         self.assertFalse(report["review_requested"]); self.assertFalse(report["tester_distribution_requested"])
+
+    def test_packaged_pass_reports_reach_same_gated_upload_without_rebuilding(self):
+        code, report, calls = self.exercise(packed=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 1)
+        discovery = report["artifact_discovery"]
+        self.assertEqual(discovery["report_match_counts"], {name: 1 for name in qa.REPORT_NAMES})
+        self.assertEqual(discovery["zip_checks"][0]["status"], "PASS")
+        self.assertEqual(report["version"], "1.0.1"); self.assertEqual(report["build"], "8")
+        self.assertNotIn("short_lived_download_url", json.dumps(report))
 
     def test_validation_failures_prevent_any_upload(self):
         for stage in ("metadata", "signature", "duplicate", "groups"):

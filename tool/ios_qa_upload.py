@@ -3,12 +3,14 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
 import plistlib
 import re
+import stat
 import subprocess
 import tempfile
 import urllib.error
@@ -30,6 +32,14 @@ SIZE = 35642164
 APP = "ca-app-pub-8170413007027196~9161134058"
 SDKS = {"Google-Mobile-Ads-SDK": "13.13.0", "GoogleUserMessagingPlatform": "3.1.0"}
 HOSTS = {"codemagic.io", "api.codemagic.io", "storage.googleapis.com"}
+REPORT_NAMES = ("report.json", "entitlements-summary.json")
+REPORT_DIRECTORY = "build/ios_testflight_qa/"
+MAX_JSON = 2 * 1024 * 1024
+MAX_ZIP = 16 * 1024 * 1024
+MAX_UNPACKED = 32 * 1024 * 1024
+MAX_ENTRY = 8 * 1024 * 1024
+MAX_ZIP_ENTRIES = 256
+MAX_ARCHIVES = 4
 
 
 class UploadCheckError(ValueError):
@@ -110,24 +120,152 @@ def inputs(env):
     return token, team, apple_id, clean
 
 
-def source_artifacts(metadata, app_id):
+def safe_name(value):
+    # Names/types only; never copy API objects, URLs, query parameters or headers.
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.()/ -]{1,200}", value):
+        return value
+    return "<invalid-or-redacted>"
+
+
+def source_artifacts(metadata, app_id, diagnostics=None):
+    diagnostics = diagnostics if diagnostics is not None else {}
     b = metadata.get("data", {})
+    items = b.get("artifacts", [])
+    require(isinstance(items, list), "Malformed source artifact inventory.")
+    diagnostics["inventory"] = [
+        {"name": safe_name(a.get("name")), "type": safe_name(a.get("type")),
+         "size_in_bytes": a.get("size_in_bytes") if type(a.get("size_in_bytes")) is int else None}
+        for a in items[:100] if isinstance(a, dict)]
+    diagnostics["inventory_truncated"] = len(items) > 100
+    require(len(items) <= 100 and all(isinstance(a, dict) for a in items), "Source artifact inventory limit/format rejected.")
     require(b.get("id") == BUILD_ID and b.get("app_id") == app_id and b.get("status") == "finished",
             "Source build identity/application/status mismatch.")
     require(b.get("commit", {}).get("hash") == SOURCE and b.get("branch") == BRANCH
             and b.get("workflow", {}).get("id") == "ios-denied-qa-testflight", "Source provenance mismatch.")
-    result = {}
-    for name in ("verified-qa.ipa", "report.json", "entitlements-summary.json"):
-        matches = [a for a in b.get("artifacts", []) if a.get("name") == name]
-        require(len(matches) == 1, "Missing or ambiguous source artifact: " + name)
-        a = matches[0]
-        require(isinstance(a.get("size_in_bytes"), int) and 0 < a["size_in_bytes"] <=
-                (SIZE if name.endswith(".ipa") else 2 * 1024 * 1024), "Invalid artifact size.")
-        if name.endswith(".ipa"):
-            require(a["size_in_bytes"] == SIZE and a.get("type") == "ipa", "IPA artifact metadata mismatch.")
-        checked_url(a.get("short_lived_download_url", ""))
-        result[name] = a
+    names = [a.get("name") for a in items]
+    require(all(isinstance(n, str) for n in names), "Invalid artifact name.")
+    require(len({n.casefold() for n in names}) == len(names), "Duplicate/aliased source artifact names.")
+    result = {"report_archives": []}
+    for a in items:
+        name = a["name"]
+        base = PurePosixPath(name).name
+        if base.casefold() in ("verified-qa.ipa", *REPORT_NAMES):
+            require(base in ("verified-qa.ipa", *REPORT_NAMES)
+                    and name in (base, REPORT_DIRECTORY + base), "Unexpected report/IPA artifact path.")
+            require(base not in result, "Missing or ambiguous source artifact: " + base)
+            limit = SIZE if base.endswith(".ipa") else MAX_JSON
+            require(type(a.get("size_in_bytes")) is int and 0 < a["size_in_bytes"] <= limit, "Invalid artifact size.")
+            if base.endswith(".ipa"):
+                require(a["size_in_bytes"] == SIZE and a.get("type") == "ipa", "IPA artifact metadata mismatch.")
+            else:
+                require(a.get("type") == "glob_matched", "Unexpected direct report artifact type.")
+            checked_url(a.get("short_lived_download_url", ""))
+            result[base] = a
+        elif name.lower().endswith(".zip") and a.get("type") == "glob_matched":
+            require(type(a.get("size_in_bytes")) is int and 0 < a["size_in_bytes"] <= MAX_ZIP, "ZIP artifact exceeds size limit.")
+            checked_url(a.get("short_lived_download_url", ""))
+            result["report_archives"].append(a)
+    require("verified-qa.ipa" in result, "Missing or ambiguous source artifact: verified-qa.ipa")
+    require(len(result["report_archives"]) <= MAX_ARCHIVES, "Too many source report archives.")
+    require(sum(a["size_in_bytes"] for a in result["report_archives"]) <= MAX_ZIP,
+            "Combined report archive size exceeds limit.")
+    for name in REPORT_NAMES:
+        require(name in result or result["report_archives"], "Missing or ambiguous source artifact: " + name)
     return result
+
+
+def zip_reports(body, diagnostic):
+    """Read only the exact report members into memory; never extract archive paths."""
+    diagnostic.update(status="CHECKING", entries_checked=0, reports=[])
+    try:
+        require(len(body) <= MAX_ZIP, "ZIP download exceeds size limit.")
+        with zipfile.ZipFile(io.BytesIO(body)) as archive:
+            infos = archive.infolist()
+            require(0 < len(infos) <= MAX_ZIP_ENTRIES, "ZIP entry-count limit exceeded.")
+            require(sum(i.file_size for i in infos) <= MAX_UNPACKED, "ZIP expanded size exceeds limit.")
+            seen = {}
+            selected = {}
+            for entry in infos:
+                name = entry.filename
+                require(name == entry.orig_filename and 0 < len(name) <= 300 and "\\" not in name
+                        and ":" not in name and not name.startswith("/") and "\x00" not in name,
+                        "Unsafe ZIP member path.")
+                parts = name.rstrip("/").split("/")
+                require(all(p not in ("", ".", "..") for p in parts), "ZIP path traversal/normalization rejected.")
+                canonical = "/".join(parts).casefold()
+                require(canonical not in seen, "Duplicate/aliased ZIP member.")
+                seen[canonical] = entry.is_dir()
+                kind = stat.S_IFMT(entry.external_attr >> 16)
+                require(kind in (0, stat.S_IFREG, stat.S_IFDIR), "ZIP link/special-file member forbidden.")
+                require(kind != stat.S_IFDIR or entry.is_dir(), "ZIP directory metadata mismatch.")
+                require(kind != stat.S_IFREG or not entry.is_dir(), "ZIP file metadata mismatch.")
+                require(not entry.flag_bits & 1, "Encrypted ZIP member forbidden.")
+                require(entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED), "Unsupported ZIP compression.")
+                require(0 <= entry.file_size <= MAX_ENTRY and 0 <= entry.compress_size <= MAX_ZIP,
+                        "ZIP member size limit exceeded.")
+                require(entry.file_size <= max(1, entry.compress_size) * 200, "ZIP compression ratio limit exceeded.")
+                require(not entry.is_dir() or entry.file_size == 0, "Invalid ZIP directory payload.")
+                diagnostic["entries_checked"] += 1
+                base = parts[-1]
+                if base.casefold() in REPORT_NAMES:
+                    require(name == REPORT_DIRECTORY + base and base in REPORT_NAMES and not entry.is_dir(),
+                            "Report found at unexpected ZIP member path.")
+                    require(base not in selected and entry.file_size <= MAX_JSON, "Ambiguous or oversized ZIP report.")
+                    selected[base] = entry
+            for path in seen:
+                parts = path.split("/")
+                require(all(seen.get("/".join(parts[:i]), True) for i in range(1, len(parts))),
+                        "ZIP file/directory path collision.")
+            result = {}
+            for name, entry in selected.items():
+                with archive.open(entry) as source:
+                    data = source.read(MAX_JSON + 1)
+                require(len(data) == entry.file_size and len(data) <= MAX_JSON, "ZIP report size mismatch.")
+                result[name] = data
+                diagnostic["reports"].append(REPORT_DIRECTORY + name)
+            diagnostic["status"] = "PASS"
+            return result
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError):
+        diagnostic["status"] = "FAIL"
+        raise UploadCheckError("Corrupt or unsupported report ZIP.") from None
+    except UploadCheckError as error:
+        diagnostic["status"] = "FAIL"
+        diagnostic["safe_detail"] = str(error)
+        raise
+    except Exception:
+        diagnostic["status"] = "FAIL"
+        raise UploadCheckError("Report ZIP processing failed; raw detail withheld.") from None
+
+
+def load_source_reports(artifacts, diagnostic):
+    found = {name: [] for name in REPORT_NAMES}
+    diagnostic["zip_checks"] = []
+    for name in REPORT_NAMES:
+        if name in artifacts:
+            a = artifacts[name]
+            body = fetch(a["short_lived_download_url"], limit=MAX_JSON)
+            require(len(body) == a["size_in_bytes"], "Artifact JSON size mismatch.")
+            found[name].append(body)
+    for a in artifacts["report_archives"]:
+        check = {"artifact_name": safe_name(a["name"]), "artifact_type": safe_name(a["type"]), "status": "DOWNLOADING"}
+        diagnostic["zip_checks"].append(check)
+        try:
+            body = fetch(a["short_lived_download_url"], limit=MAX_ZIP)
+            require(len(body) == a["size_in_bytes"], "ZIP download size mismatch.")
+        except Exception:
+            check["status"] = "FAIL"
+            raise
+        for name, data in zip_reports(body, check).items():
+            found[name].append(data)
+    diagnostic["report_match_counts"] = {name: len(values) for name, values in found.items()}
+    for name in REPORT_NAMES:
+        require(len(found[name]) == 1, "Missing or ambiguous report across direct/ZIP artifacts: " + name)
+    try:
+        docs = {name: json.loads(values[0]) for name, values in found.items()}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise UploadCheckError("Report artifact contains invalid JSON; content withheld.") from None
+    require(all(isinstance(value, dict) for value in docs.values()), "Report artifact must contain a JSON object.")
+    return docs
 
 
 def validate_reports(report, diag):
@@ -263,15 +401,12 @@ def main():
         baseline = load_baseline(root / "tool/fixtures/ios_build7_keychain_baseline.json")
         report["stage"] = "authenticated-source-discovery"
         metadata = json.loads(fetch("https://codemagic.io/api/v3/builds/" + BUILD_ID, token=token))
-        artifacts = source_artifacts(metadata, app_id)
+        report["artifact_discovery"] = {}
+        artifacts = source_artifacts(metadata, app_id, report["artifact_discovery"])
         with tempfile.TemporaryDirectory(prefix="oynika-upload-") as directory:
             temp = Path(directory)
             report["stage"] = "source-report-validation"
-            docs = {}
-            for name in ("report.json", "entitlements-summary.json"):
-                body = fetch(artifacts[name]["short_lived_download_url"])
-                require(len(body) == artifacts[name]["size_in_bytes"], "Artifact JSON size mismatch.")
-                docs[name] = json.loads(body)
+            docs = load_source_reports(artifacts, report["artifact_discovery"])
             validate_reports(docs["report.json"], docs["entitlements-summary.json"])
             report["stage"] = "ipa-byte-identity"
             ipa = temp / "verified-qa.ipa"
