@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "evidence": "ZIP paths and sizes read from the downloaded Oynika_2_artifacts.zip. API example follows official v3 schema; not a captured authenticated API response. No log/report contents, URLs or credentials copied.",
+  "evidence": "ZIP paths and sizes read from the downloaded Oynika_2_artifacts.zip. Artifact inventory below is the actual safe inventory supplied from failed Build 6b2d10be2ec2fb6a1d4444d5. URLs, API credentials and log/report contents are not copied; surrounding API envelope in tests remains representative.",
   "source_build_id": "6b2c2d9e2ec2fb6a1d43e0e6",
   "source_commit": "4da28dfe565c7baad9e77caa6d7121dfec5694d8",
   "archive_name": "Oynika_2_artifacts.zip",
@@ -127,5 +127,18 @@
       "size": 0,
       "directory": false
     }
-  ]
+  ],
+  "reported_api_inventory": [
+    {
+      "name": "verified-qa.ipa",
+      "type": "ipa",
+      "size_in_bytes": 35642164
+    },
+    {
+      "name": "Oynika_2_artifacts.zip",
+      "type": "bundle",
+      "size_in_bytes": 18482
+    }
+  ],
+  "inventory_evidence_build_id": "6b2d10be2ec2fb6a1d4444d5"
 }

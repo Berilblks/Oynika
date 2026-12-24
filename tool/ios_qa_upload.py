@@ -40,6 +40,7 @@ MAX_UNPACKED = 32 * 1024 * 1024
 MAX_ENTRY = 8 * 1024 * 1024
 MAX_ZIP_ENTRIES = 256
 MAX_ARCHIVES = 4
+REPORT_ARCHIVE_TYPES = frozenset(("bundle", "glob_matched"))
 
 
 class UploadCheckError(ValueError):
@@ -145,6 +146,7 @@ def source_artifacts(metadata, app_id, diagnostics=None):
     names = [a.get("name") for a in items]
     require(all(isinstance(n, str) for n in names), "Invalid artifact name.")
     require(len({n.casefold() for n in names}) == len(names), "Duplicate/aliased source artifact names.")
+    diagnostics["zip_selection"] = {"status": "CHECKING", "candidates": []}
     result = {"report_archives": []}
     for a in items:
         name = a["name"]
@@ -161,10 +163,17 @@ def source_artifacts(metadata, app_id, diagnostics=None):
                 require(a.get("type") == "glob_matched", "Unexpected direct report artifact type.")
             checked_url(a.get("short_lived_download_url", ""))
             result[base] = a
-        elif name.lower().endswith(".zip") and a.get("type") == "glob_matched":
+        elif name.lower().endswith(".zip"):
+            candidate = {"name": safe_name(name), "type": safe_name(a.get("type")), "status": "CHECKING"}
+            diagnostics["zip_selection"]["candidates"].append(candidate)
+            if not isinstance(a.get("type"), str) or a["type"] not in REPORT_ARCHIVE_TYPES:
+                candidate.update(status="REJECTED", reason="unsupported_artifact_type")
+                continue
             require(type(a.get("size_in_bytes")) is int and 0 < a["size_in_bytes"] <= MAX_ZIP, "ZIP artifact exceeds size limit.")
             checked_url(a.get("short_lived_download_url", ""))
             result["report_archives"].append(a)
+            candidate["status"] = "SELECTED"
+    diagnostics["zip_selection"]["status"] = "PASS" if result["report_archives"] else "NO_SUPPORTED_ARCHIVE"
     require("verified-qa.ipa" in result, "Missing or ambiguous source artifact: verified-qa.ipa")
     require(len(result["report_archives"]) <= MAX_ARCHIVES, "Too many source report archives.")
     require(sum(a["size_in_bytes"] for a in result["report_archives"]) <= MAX_ZIP,
@@ -176,10 +185,12 @@ def source_artifacts(metadata, app_id, diagnostics=None):
 
 def zip_reports(body, diagnostic):
     """Read only the exact report members into memory; never extract archive paths."""
-    diagnostic.update(status="CHECKING", entries_checked=0, reports=[])
+    diagnostic.update(status="CHECKING", open_status="RUNNING", validation_status="NOT_RUN",
+                      report_matching_status="NOT_RUN", entries_checked=0, reports=[])
     try:
         require(len(body) <= MAX_ZIP, "ZIP download exceeds size limit.")
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
+            diagnostic.update(open_status="PASS", validation_status="RUNNING")
             infos = archive.infolist()
             require(0 < len(infos) <= MAX_ZIP_ENTRIES, "ZIP entry-count limit exceeded.")
             require(sum(i.file_size for i in infos) <= MAX_UNPACKED, "ZIP expanded size exceeds limit.")
@@ -216,6 +227,7 @@ def zip_reports(body, diagnostic):
                 parts = path.split("/")
                 require(all(seen.get("/".join(parts[:i]), True) for i in range(1, len(parts))),
                         "ZIP file/directory path collision.")
+            diagnostic.update(validation_status="PASS", report_matching_status="RUNNING")
             result = {}
             for name, entry in selected.items():
                 with archive.open(entry) as source:
@@ -223,23 +235,31 @@ def zip_reports(body, diagnostic):
                 require(len(data) == entry.file_size and len(data) <= MAX_JSON, "ZIP report size mismatch.")
                 result[name] = data
                 diagnostic["reports"].append(REPORT_DIRECTORY + name)
-            diagnostic["status"] = "PASS"
+            diagnostic.update(status="PASS", report_matching_status="PASS")
             return result
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError):
-        diagnostic["status"] = "FAIL"
+        zip_failure(diagnostic)
         raise UploadCheckError("Corrupt or unsupported report ZIP.") from None
     except UploadCheckError as error:
-        diagnostic["status"] = "FAIL"
+        zip_failure(diagnostic)
         diagnostic["safe_detail"] = str(error)
         raise
     except Exception:
-        diagnostic["status"] = "FAIL"
+        zip_failure(diagnostic)
         raise UploadCheckError("Report ZIP processing failed; raw detail withheld.") from None
+
+
+def zip_failure(diagnostic):
+    diagnostic["status"] = "FAIL"
+    for key in ("open_status", "validation_status", "report_matching_status"):
+        if diagnostic.get(key) == "RUNNING":
+            diagnostic[key] = "FAIL"
 
 
 def load_source_reports(artifacts, diagnostic):
     found = {name: [] for name in REPORT_NAMES}
     diagnostic["zip_checks"] = []
+    diagnostic["report_matching"] = {"status": "NOT_RUN"}
     for name in REPORT_NAMES:
         if name in artifacts:
             a = artifacts[name]
@@ -247,19 +267,27 @@ def load_source_reports(artifacts, diagnostic):
             require(len(body) == a["size_in_bytes"], "Artifact JSON size mismatch.")
             found[name].append(body)
     for a in artifacts["report_archives"]:
-        check = {"artifact_name": safe_name(a["name"]), "artifact_type": safe_name(a["type"]), "status": "DOWNLOADING"}
+        check = {"artifact_name": safe_name(a["name"]), "artifact_type": safe_name(a["type"]),
+                 "status": "DOWNLOADING", "download_status": "RUNNING", "open_status": "NOT_RUN",
+                 "validation_status": "NOT_RUN", "report_matching_status": "NOT_RUN"}
         diagnostic["zip_checks"].append(check)
         try:
             body = fetch(a["short_lived_download_url"], limit=MAX_ZIP)
             require(len(body) == a["size_in_bytes"], "ZIP download size mismatch.")
+            check["download_status"] = "PASS"
         except Exception:
             check["status"] = "FAIL"
+            check["download_status"] = "FAIL"
             raise
         for name, data in zip_reports(body, check).items():
             found[name].append(data)
     diagnostic["report_match_counts"] = {name: len(values) for name, values in found.items()}
+    diagnostic["report_matching"]["status"] = "CHECKING"
     for name in REPORT_NAMES:
-        require(len(found[name]) == 1, "Missing or ambiguous report across direct/ZIP artifacts: " + name)
+        if len(found[name]) != 1:
+            diagnostic["report_matching"].update(status="FAIL", report=name, count=len(found[name]))
+            raise UploadCheckError("Missing or ambiguous report across direct/ZIP artifacts: " + name)
+    diagnostic["report_matching"]["status"] = "PASS"
     try:
         docs = {name: json.loads(values[0]) for name, values in found.items()}
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -401,12 +429,14 @@ def main():
         baseline = load_baseline(root / "tool/fixtures/ios_build7_keychain_baseline.json")
         report["stage"] = "authenticated-source-discovery"
         metadata = json.loads(fetch("https://codemagic.io/api/v3/builds/" + BUILD_ID, token=token))
+        report["stage"] = "source-artifact-selection"
         report["artifact_discovery"] = {}
         artifacts = source_artifacts(metadata, app_id, report["artifact_discovery"])
         with tempfile.TemporaryDirectory(prefix="oynika-upload-") as directory:
             temp = Path(directory)
-            report["stage"] = "source-report-validation"
+            report["stage"] = "source-report-resolution"
             docs = load_source_reports(artifacts, report["artifact_discovery"])
+            report["stage"] = "source-report-validation"
             validate_reports(docs["report.json"], docs["entitlements-summary.json"])
             report["stage"] = "ipa-byte-identity"
             ipa = temp / "verified-qa.ipa"
@@ -429,6 +459,12 @@ def main():
                           apple_internal_only_status="MANUAL CHECK REQUIRED")
     except Exception as error:
         # Never stringify transport/subprocess/JSON/native errors: may include signed URLs, tokens or raw profiles.
+        selection = report.get("artifact_discovery", {}).get("zip_selection", {})
+        if selection.get("status") == "CHECKING":
+            selection["status"] = "FAIL"
+        for candidate in selection.get("candidates", []):
+            if candidate.get("status") == "CHECKING":
+                candidate["status"] = "FAIL"
         report["error"] = "Stopped at the recorded stage. Sensitive command/network output intentionally withheld."
         if isinstance(error, UploadCheckError):
             report["safe_detail"] = str(error)

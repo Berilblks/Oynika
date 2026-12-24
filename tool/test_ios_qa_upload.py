@@ -287,7 +287,7 @@ class UploadTests(unittest.TestCase):
             with self.assertRaises(ValueError) as error: qa.command(["codesign"], {})
         self.assertNotIn(sentinel.decode(), str(error.exception))
 
-    def exercise(self, *, fail=None, packed=False):
+    def exercise(self, *, fail=None, packed=False, archive_type="bundle"):
         r, d = proofs(); m = metadata(); body = synthetic_ipa()
         # Synthetic bytes exercise the orchestration only. Native payload rules have independent tests above.
         sha = hashlib.sha256(body).hexdigest()
@@ -298,7 +298,7 @@ class UploadTests(unittest.TestCase):
                 for name in qa.REPORT_NAMES: z.writestr(qa.REPORT_DIRECTORY + name, docs.pop(name))
             docs["Oynika_2_artifacts.zip"] = package.getvalue()
             m["data"]["artifacts"] = [m["data"]["artifacts"][0],
-                {"name": "Oynika_2_artifacts.zip", "size_in_bytes": len(package.getvalue()), "type": "glob_matched",
+                {"name": "Oynika_2_artifacts.zip", "size_in_bytes": len(package.getvalue()), "type": archive_type,
                  "short_lived_download_url": "https://api.codemagic.io/artifacts/Oynika_2_artifacts.zip"}]
         for a in m["data"]["artifacts"]: a["size_in_bytes"] = len(docs[a["name"]])
         e = env(); e["OYNIKA_QA_IPA_SHA256"] = sha
@@ -316,11 +316,17 @@ class UploadTests(unittest.TestCase):
             with patch.object(sys, "argv", ["helper", "--root", path]), patch.object(qa.os, "environ", e), \
                  patch.object(qa.platform, "system", return_value="Darwin"), patch.object(qa, "manifest"), \
                  patch.object(qa, "load_baseline"), patch.object(qa, "fetch", side_effect=fetch), \
+                 patch.object(qa, "zip_reports", wraps=qa.zip_reports) as zip_reader, \
                  patch.object(qa, "validate_ipa", side_effect=lambda *a: check("signature")), \
                  patch.object(qa, "assert_absent", side_effect=lambda *a: check("duplicate")), \
                  patch.object(qa, "assert_no_automatic_distribution", side_effect=lambda *a: check("groups")), \
                  patch.object(qa, "command", side_effect=run), patch.object(qa, "SHA256", sha), patch.object(qa, "SIZE", len(body)):
                 code = qa.main()
+            if packed and archive_type in qa.REPORT_ARCHIVE_TYPES:
+                self.assertEqual(zip_reader.call_count, 1)
+                self.assertEqual(zip_reader.call_args.args[0], docs["Oynika_2_artifacts.zip"])
+            else:
+                self.assertEqual(zip_reader.call_count, 0)
             report = json.loads((Path(path) / "build/ios_qa_upload/upload-report.json").read_text())
             self.assertEqual(list((Path(path) / "build/ios_qa_upload").iterdir()),
                              [Path(path) / "build/ios_qa_upload/upload-report.json"])
@@ -345,8 +351,24 @@ class UploadTests(unittest.TestCase):
         discovery = report["artifact_discovery"]
         self.assertEqual(discovery["report_match_counts"], {name: 1 for name in qa.REPORT_NAMES})
         self.assertEqual(discovery["zip_checks"][0]["status"], "PASS")
+        self.assertEqual(discovery["inventory"][1]["type"], "bundle")
+        self.assertEqual(discovery["zip_selection"]["status"], "PASS")
+        for phase in ("download_status", "open_status", "validation_status", "report_matching_status"):
+            self.assertEqual(discovery["zip_checks"][0][phase], "PASS")
         self.assertEqual(report["version"], "1.0.1"); self.assertEqual(report["build"], "8")
         self.assertNotIn("short_lived_download_url", json.dumps(report))
+
+    def test_legacy_glob_archive_still_reaches_real_zip_reader_in_workflow(self):
+        code, report, calls = self.exercise(packed=True, archive_type="glob_matched")
+        self.assertEqual(code, 0); self.assertEqual(len(calls), 1)
+        self.assertEqual(report["artifact_discovery"]["zip_checks"][0]["artifact_type"], "glob_matched")
+
+    def test_unknown_archive_type_stops_workflow_before_zip_and_upload(self):
+        code, report, calls = self.exercise(packed=True, archive_type="directory")
+        self.assertEqual(code, 1); self.assertEqual(calls, [])
+        discovery = report["artifact_discovery"]
+        self.assertEqual(discovery["zip_selection"]["candidates"][0]["status"], "REJECTED")
+        self.assertEqual(discovery["zip_selection"]["candidates"][0]["reason"], "unsupported_artifact_type")
 
     def test_validation_failures_prevent_any_upload(self):
         for stage in ("metadata", "signature", "duplicate", "groups"):

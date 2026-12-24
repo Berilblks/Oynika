@@ -32,15 +32,42 @@ def paired():
     return [(qa.REPORT_DIRECTORY + name, value) for name, value in reports().items()]
 
 
-def packed_metadata(body, *, name="Oynika_2_artifacts.zip"):
+def packed_metadata(body, *, name="Oynika_2_artifacts.zip", artifact_type="bundle"):
     value = metadata()
     value["data"]["artifacts"] = [value["data"]["artifacts"][0],
-        {"name": name, "type": "glob_matched", "size_in_bytes": len(body),
+        {"name": name, "type": artifact_type, "size_in_bytes": len(body),
          "short_lived_download_url": "https://api.codemagic.io/artifacts/" + name}]
     return value
 
 
 class ArtifactZipTests(unittest.TestCase):
+    def test_actual_safe_api_inventory_selects_bundle_before_download(self):
+        fixture = json.loads((ROOT / "tool/fixtures/ios_build8_qa_artifact_layout.json").read_text())
+        value = metadata()
+        value["data"]["artifacts"] = [
+            {**row, "short_lived_download_url": "https://api.codemagic.io/artifacts/" + row["name"]}
+            for row in fixture["reported_api_inventory"]]
+        diagnostic = {}
+        artifacts = qa.source_artifacts(value, "a" * 24, diagnostic)
+        self.assertEqual(diagnostic["inventory"], fixture["reported_api_inventory"])
+        self.assertEqual(artifacts["report_archives"][0]["type"], "bundle")
+        self.assertEqual(artifacts["report_archives"][0]["size_in_bytes"], 18482)
+        self.assertEqual(diagnostic["zip_selection"]["candidates"][0]["status"], "SELECTED")
+        self.assertEqual(diagnostic["zip_selection"]["status"], "PASS")
+
+    def test_archive_types_are_bounded_not_arbitrary_zip_mime_acceptance(self):
+        self.assertEqual(qa.REPORT_ARCHIVE_TYPES, frozenset(("bundle", "glob_matched")))
+        for kind in ("ipa", "directory", "log", "unknown", None, ["bundle"]):
+            value = packed_metadata(package(paired()), artifact_type=kind)
+            diagnostic = {}
+            with self.subTest(kind=kind), self.assertRaises(qa.UploadCheckError):
+                qa.source_artifacts(value, "a" * 24, diagnostic)
+            self.assertEqual(diagnostic["zip_selection"]["candidates"][0]["status"], "REJECTED")
+
+    def test_bundle_type_without_zip_extension_does_not_select_report_archive(self):
+        value = packed_metadata(package(paired()), name="payload.bundle")
+        with self.assertRaises(qa.UploadCheckError): qa.source_artifacts(value, "a" * 24)
+
     def test_approved_identity_signature_consent_and_internal_only_guards_unchanged(self):
         old = ast.parse(subprocess.check_output(["git", "show", "HEAD:tool/ios_qa_upload.py"], cwd=ROOT).decode())
         current = ast.parse((ROOT / "tool/ios_qa_upload.py").read_text())
@@ -111,7 +138,7 @@ class ArtifactZipTests(unittest.TestCase):
         encoded = json.dumps(diagnostic)
         for secret in ("secret-value", "private=sentinel", "https://", "short_lived_download_url"):
             self.assertNotIn(secret, encoded)
-        self.assertIn("glob_matched", encoded); self.assertIn("Oynika_2_artifacts.zip", encoded)
+        self.assertIn("bundle", encoded); self.assertIn("Oynika_2_artifacts.zip", encoded)
 
     def test_duplicate_direct_and_packaged_report_is_ambiguous_even_when_identical(self):
         body = package(paired()); m = packed_metadata(body); direct = reports()["report.json"]
@@ -224,6 +251,9 @@ class ArtifactZipTests(unittest.TestCase):
         with self.assertRaisesRegex(qa.UploadCheckError, "Corrupt"):
             qa.zip_reports(b"not-a-zip secret-url-sentinel", diagnostic)
         self.assertEqual(diagnostic["status"], "FAIL")
+        self.assertEqual(diagnostic["open_status"], "FAIL")
+        self.assertEqual(diagnostic["validation_status"], "NOT_RUN")
+        self.assertEqual(diagnostic["report_matching_status"], "NOT_RUN")
         self.assertNotIn("secret-url-sentinel", json.dumps(diagnostic))
 
     def test_short_download_fails_and_records_zip_stage(self):
@@ -232,6 +262,9 @@ class ArtifactZipTests(unittest.TestCase):
         with patch.object(qa, "fetch", return_value=body[:-1]), self.assertRaisesRegex(qa.UploadCheckError, "size mismatch"):
             qa.load_source_reports(artifacts, diagnostic)
         self.assertEqual(diagnostic["zip_checks"][0]["status"], "FAIL")
+        self.assertEqual(diagnostic["zip_checks"][0]["download_status"], "FAIL")
+        self.assertEqual(diagnostic["zip_checks"][0]["open_status"], "NOT_RUN")
+        self.assertEqual(diagnostic["report_matching"]["status"], "NOT_RUN")
 
     def test_broken_or_nonobject_json_is_never_treated_as_pass(self):
         for bad in (b"{private-sentinel", b"[]"):
