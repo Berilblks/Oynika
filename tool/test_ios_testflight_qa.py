@@ -202,9 +202,10 @@ class TestflightQaTests(unittest.TestCase):
         import yaml
         old = yaml.safe_load(subprocess.check_output(["git", "show", "HEAD:codemagic.yaml"], cwd=ROOT))
         current = yaml.safe_load((ROOT / "codemagic.yaml").read_text())
+        from tool.test_ios_qa_runtime import expected_workflow
         for name, config in old["workflows"].items():
             if name != "ios-denied-qa-testflight":
-                self.assertEqual(config, current["workflows"][name])
+                self.assertEqual(expected_workflow(name, config), current["workflows"][name])
             else:
                 self.assertEqual({k:v for k,v in config.items() if k != "artifacts"},
                                  {k:v for k,v in current["workflows"][name].items() if k != "artifacts"})

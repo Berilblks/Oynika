@@ -85,9 +85,10 @@ workflows:
         script: |
           set -euo pipefail
           cd "$CM_BUILD_DIR"
-          python3 tool/ios_qa_upload.py --root "$CM_BUILD_DIR"
+          python3 tool/ios_qa_runtime.py --root "$CM_BUILD_DIR" --task upload
     artifacts:
       - build/ios_qa_upload/upload-report.json
+      - build/ios_qa_upload/runtime-bootstrap-report.json
   ios-denied-qa-apple-diagnostic:
     name: ios-denied-qa-apple-diagnostic
     instance_type: mac_mini_m2
@@ -103,6 +104,7 @@ workflows:
         script: |
           set -euo pipefail
           cd "$CM_BUILD_DIR"
-          python3 tool/ios_qa_apple_diagnostic.py --root "$CM_BUILD_DIR"
+          python3 tool/ios_qa_runtime.py --root "$CM_BUILD_DIR" --task diagnostic
     artifacts:
       - build/ios_qa_apple_diagnostic/apple-diagnostic-report.json
+      - build/ios_qa_apple_diagnostic/runtime-bootstrap-report.json

@@ -333,12 +333,13 @@ class DiagnosticTests(unittest.TestCase):
     def test_existing_workflows_preserved_and_new_workflow_is_diagnostic_only(self):
         before = yaml.safe_load(subprocess.check_output(["git", "show", "HEAD:codemagic.yaml"], cwd=ROOT))["workflows"]
         current = yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]
+        from tool.test_ios_qa_runtime import expected_workflow
         for key, value in before.items():
-            if key != "ios-denied-qa-apple-diagnostic": self.assertEqual(current[key], value)
+            self.assertEqual(current[key], expected_workflow(key, value))
         config = current["ios-denied-qa-apple-diagnostic"]
         self.assertNotIn("publishing", config); self.assertNotIn("triggering", config)
         self.assertNotIn("ios_signing", config["environment"])
-        self.assertEqual(config["artifacts"], ["build/ios_qa_apple_diagnostic/apple-diagnostic-report.json"])
+        self.assertEqual(config["artifacts"], ["build/ios_qa_apple_diagnostic/apple-diagnostic-report.json", "build/ios_qa_apple_diagnostic/runtime-bootstrap-report.json"])
         self.assertEqual(config["integrations"]["app_store_connect"], "Oynika Codemagic API")
         self.assertNotIn("ios_qa_upload", (ROOT / "tool/ios_qa_apple_diagnostic.py").read_text())
 

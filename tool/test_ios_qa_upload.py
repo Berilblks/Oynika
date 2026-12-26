@@ -388,15 +388,16 @@ class UploadTests(unittest.TestCase):
     def test_new_workflow_keeps_existing_workflows_and_has_no_build_sign_or_publishing(self):
         before = yaml.safe_load(subprocess.check_output(["git", "show", "HEAD:codemagic.yaml"], cwd=ROOT))["workflows"]
         current = yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]
+        from tool.test_ios_qa_runtime import expected_workflow
         for key, value in before.items():
-            if key != "ios-denied-qa-upload": self.assertEqual(value, current[key])
+            self.assertEqual(expected_workflow(key, value), current[key])
         config = current["ios-denied-qa-upload"]
         self.assertNotIn("triggering", config); self.assertNotIn("publishing", config)
         self.assertNotIn("ios_signing", config["environment"])
         self.assertEqual(config["integrations"]["app_store_connect"], "Oynika Codemagic API")
-        self.assertEqual(config["artifacts"], ["build/ios_qa_upload/upload-report.json"])
+        self.assertEqual(config["artifacts"], ["build/ios_qa_upload/upload-report.json", "build/ios_qa_upload/runtime-bootstrap-report.json"])
         self.assertEqual(len(config["scripts"]), 1)
-        self.assertIn("python3 tool/ios_qa_upload.py", config["scripts"][0]["script"])
+        self.assertIn('python3 tool/ios_qa_runtime.py --root "$CM_BUILD_DIR" --task upload', config["scripts"][0]["script"])
 
 
 if __name__ == "__main__":

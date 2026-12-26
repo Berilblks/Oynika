@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 from unittest.mock import patch
 
+from ios_qa_runtime import RuntimeCheckError, parse_cli_version, safe_missing_module
+
 BUNDLE = "com.oynika.app"
 BASE = "https://api.appstoreconnect.apple.com"
 MAX_BODY = 2 * 1024 * 1024
@@ -87,12 +89,14 @@ def safe_error(error, operation):
                     e.get("code") if isinstance(e, dict) else getattr(e, "code", None) for e in errors[:8]])
     except Exception:
         pass  # malformed SDK exception metadata must not leak via another exception
-    if isinstance(error, DiagnosticError):
+    if isinstance(error, (DiagnosticError, RuntimeCheckError)):
         # reason is generated only by this module's fixed checks, never by the server.
         result["reason"] = error.reason if re.fullmatch(r"[A-Z_]{1,64}", error.reason) else "REDACTED"
     if isinstance(error, AttributeError):
         name = getattr(error, "name", None)
         result["missing_attribute"] = name if isinstance(name, str) and name in SAFE_ATTRIBUTES else None
+    if isinstance(error, ModuleNotFoundError):
+        result["missing_module"] = safe_missing_module(error)
     return result
 
 
@@ -165,10 +169,7 @@ def runtime(env):
                                  env={k: env[k] for k in ("PATH", "HOME", "TMPDIR") if k in env},
                                  capture_output=True, timeout=15)
         require(process.returncode == 0, "CLI_VERSION_FAILED")
-        text = process.stdout.decode("utf-8", errors="replace").strip()
-        match = re.fullmatch(r"app-store-connect\s+(\d+\.\d+(?:\.\d+)?(?:[a-z]+\d+)?)", text)
-        require(match is not None, "CLI_VERSION_FORMAT_UNKNOWN")
-        result["cli_version"] = match[1]
+        result["cli_version"] = parse_cli_version(process.stdout, process.stderr)
     except Exception as error:
         result["cli_version_error"] = safe_error(error, "runtime.version")
     result["cli_sdk_versions_match"] = (result["cli_version"] == result["sdk_distribution_version"]
