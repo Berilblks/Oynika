@@ -108,3 +108,65 @@ workflows:
     artifacts:
       - build/ios_qa_apple_diagnostic/apple-diagnostic-report.json
       - build/ios_qa_apple_diagnostic/runtime-bootstrap-report.json
+  ios-denied-qa-simple-upload:
+    name: ios-denied-qa-simple-upload
+    instance_type: mac_mini_m2
+    max_build_duration: 10
+    integrations:
+      app_store_connect: Oynika Codemagic API
+    environment:
+      xcode: 26.6
+      groups:
+        - oynika_ios_ads_qa_upload
+    scripts:
+      - name: Download exact existing IPA and verify SHA-256 (no build or signing)
+        script: |
+          set +x
+          set -euo pipefail
+          umask 077
+          cd "${CM_BUILD_DIR:?}"
+          out="$PWD/build/ios_qa_simple_upload"
+          mkdir -p "$out"
+          rm -f "$out/verified-qa.ipa"
+          tmp=""
+          cleanup() {
+            result=$?
+            if [ -n "$tmp" ]; then rm -f "$tmp"; fi
+            if [ "$result" -ne 0 ]; then rm -f "$out/verified-qa.ipa"; fi
+          }
+          trap cleanup EXIT
+          stop() { printf '%s\n' "$1" >&2; exit 1; }
+          [ "$(uname -s)" = Darwin ] || stop 'macOS worker required.'
+          [ "${CM_BRANCH:-}" = qa/ios-denied-ads ] || stop 'QA branch required.'
+          [ "${CM_WORKFLOW_NAME:-}" = ios-denied-qa-simple-upload ] || stop 'Wrong workflow.'
+          [ "${CM_TRIGGER_SOURCE:-}" = api ] || stop 'Manual start required.'
+          [ "${OYNIKA_QA_SIMPLE_UPLOAD_APPROVED:-}" = '1.0.1(8)' ] || stop 'Confirm build absence and internal distribution scope in App Store Connect first.'
+          url="${OYNIKA_QA_IPA_ARTIFACT_URL:-}"
+          token="${OYNIKA_CODEMAGIC_API_TOKEN:-}"
+          [[ "$url" =~ ^https://api\.codemagic\.io/artifacts/[A-Za-z0-9._~/-]+/verified-qa\.ipa$ ]] || stop 'Expected authenticated Codemagic IPA artifact URL.'
+          [[ "$token" =~ ^[A-Za-z0-9._-]+$ ]] || stop 'Missing or unsupported API token format.'
+          tmp="$(mktemp "$out/download.XXXXXX")"
+          # Config arrives on stdin: no token/URL in curl argv, logs or artifacts.
+          # No redirects: never forward the custom auth header to another host.
+          if ! status="$(printf 'url = "%s"\nheader = "x-auth-token: %s"\n' "$url" "$token" |
+            curl --disable --config - --silent --fail --proto '=https' --tlsv1.2 \
+              --connect-timeout 30 --max-time 180 --max-filesize 35642164 \
+              --output "$tmp" --write-out '%{http_code}' 2>/dev/null)"; then
+            stop 'Authenticated artifact download failed.'
+          fi
+          unset url token
+          [ "$status" = 200 ] || stop 'Artifact endpoint must return HTTP 200 without redirects.'
+          [ "$(wc -c < "$tmp" | tr -d '[:space:]')" = 35642164 ] || stop 'IPA size mismatch; publishing blocked.'
+          digest="$(shasum -a 256 "$tmp")"
+          [ "${digest%% *}" = 65a58550806a15191046f38cf83c9f509032bac2bd1dec7efa19d75302062f4a ] || stop 'IPA SHA-256 mismatch; publishing blocked.'
+          # Only the verified bytes become a publishable artifact, atomically.
+          mv "$tmp" "$out/verified-qa.ipa"
+          tmp=""
+          printf '%s\n' 'Verified unchanged com.oynika.app 1.0.1 (8) IPA; ready for upload-only publishing.'
+    artifacts:
+      - build/ios_qa_simple_upload/verified-qa.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false

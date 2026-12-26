@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import plistlib
 import subprocess
@@ -398,6 +399,87 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(config["artifacts"], ["build/ios_qa_upload/upload-report.json", "build/ios_qa_upload/runtime-bootstrap-report.json"])
         self.assertEqual(len(config["scripts"]), 1)
         self.assertIn('python3 tool/ios_qa_runtime.py --root "$CM_BUILD_DIR" --task upload', config["scripts"][0]["script"])
+
+
+class SimpleUploadTests(unittest.TestCase):
+    """Execute the YAML shell locally with a fake downloader/publisher, never Apple."""
+
+    def config(self):
+        return yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]["ios-denied-qa-simple-upload"]
+
+    def test_simple_upload_uses_only_native_publishing_and_exact_artifact(self):
+        config = self.config()
+        self.assertEqual(config["integrations"], {"app_store_connect": "Oynika Codemagic API"})
+        self.assertEqual(config["publishing"], {"app_store_connect": {
+            "auth": "integration", "submit_to_testflight": False, "submit_to_app_store": False}})
+        self.assertEqual(config["artifacts"], ["build/ios_qa_simple_upload/verified-qa.ipa"])
+        self.assertNotIn("triggering", config)
+        self.assertNotIn("ios_signing", config["environment"])
+        body = config["scripts"][0]["script"]
+        for forbidden in ("python", "flutter", "xcodebuild", "codesign", "use-profiles", "--location", "--verbose", "--beta-group"):
+            self.assertNotIn(forbidden, body)
+        self.assertIn("--config -", body)
+        self.assertIn("set +x", body)
+
+    def shell_case(self, *, hash_ok=True, size_ok=True, status="200", curl_ok=True,
+                   approved=True, branch="qa/ios-denied-ads", bad_url=False, missing_token=False):
+        import shutil
+        bash = Path("C:/Program Files/Git/bin/bash.exe") if os.name == "nt" else Path(shutil.which("bash"))
+        self.assertTrue(bash.is_file(), "Bash required to execute the workflow safety tests")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "build/ios_qa_simple_upload/verified-qa.ipa"
+            output.parent.mkdir(parents=True); output.write_bytes(b"stale artifact must not survive failure")
+            secret = "SYNTHETIC_TOKEN_NOT_FOR_LOGS"
+            url = "https://api.codemagic.io/artifacts/synthetic/source/verified-qa.ipa"
+            env = {**os.environ, "CM_BUILD_DIR": root.as_posix(), "CM_BRANCH": branch,
+                   "CM_WORKFLOW_NAME": "ios-denied-qa-simple-upload", "CM_TRIGGER_SOURCE": "api",
+                   "OYNIKA_QA_SIMPLE_UPLOAD_APPROVED": "1.0.1(8)" if approved else "",
+                   "OYNIKA_QA_IPA_ARTIFACT_URL": "https://foreign.invalid/private" if bad_url else url,
+                   "OYNIKA_CODEMAGIC_API_TOKEN": "" if missing_token else secret}
+            stubs = '''uname() { printf Darwin; }
+curl() {
+  cat >/dev/null
+  printf downloaded > "$tmp"
+  printf '%s' "''' + status + '''"
+  return ''' + ("0" if curl_ok else "22") + '''
+}
+wc() { printf '%s' "''' + ("35642164" if size_ok else "10") + '''"; }
+shasum() { printf '%s  %s\\n' "''' + ("65a58550806a15191046f38cf83c9f509032bac2bd1dec7efa19d75302062f4a" if hash_ok else "0" * 64) + '''" "$tmp"; }
+'''
+            script = root / "exercise.sh"
+            script.write_text(stubs + self.config()["scripts"][0]["script"] + '\nprintf publisher-called > "$CM_BUILD_DIR/publisher-called"\n', encoding="utf-8")
+            result = subprocess.run([str(bash), "--noprofile", "--norc", script.as_posix()], env=env, capture_output=True, timeout=30)
+            logs = (result.stdout + result.stderr).decode(errors="replace")
+            self.assertNotIn(secret, logs); self.assertNotIn(url, logs)
+            return result.returncode, output.exists(), (root / "publisher-called").exists(), logs
+
+    def test_verified_hash_is_only_path_to_publishable_artifact(self):
+        code, artifact, publisher, _ = self.shell_case()
+        self.assertEqual(code, 0); self.assertTrue(artifact); self.assertTrue(publisher)
+
+    def test_wrong_hash_blocks_publishing_and_removes_stale_artifact(self):
+        code, artifact, publisher, logs = self.shell_case(hash_ok=False)
+        self.assertNotEqual(code, 0); self.assertFalse(artifact); self.assertFalse(publisher)
+        self.assertIn("SHA-256 mismatch", logs)
+
+    def test_wrong_size_blocks_publishing(self):
+        code, artifact, publisher, _ = self.shell_case(size_ok=False)
+        self.assertNotEqual(code, 0); self.assertFalse(artifact); self.assertFalse(publisher)
+
+    def test_download_failure_and_redirect_block_publishing(self):
+        for options in ({"curl_ok": False}, {"status": "302"}):
+            code, artifact, publisher, _ = self.shell_case(**options)
+            self.assertNotEqual(code, 0); self.assertFalse(artifact); self.assertFalse(publisher)
+
+    def test_manual_distribution_approval_is_required(self):
+        code, artifact, publisher, _ = self.shell_case(approved=False)
+        self.assertNotEqual(code, 0); self.assertFalse(artifact); self.assertFalse(publisher)
+
+    def test_main_branch_and_bad_credentials_or_url_are_blocked(self):
+        for options in ({"branch": "main"}, {"bad_url": True}, {"missing_token": True}):
+            code, artifact, publisher, _ = self.shell_case(**options)
+            self.assertNotEqual(code, 0); self.assertFalse(artifact); self.assertFalse(publisher)
 
 
 if __name__ == "__main__":
