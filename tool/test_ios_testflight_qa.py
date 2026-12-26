@@ -370,5 +370,74 @@ class TestflightQaTests(unittest.TestCase):
         self.assertIsNone(diagnostics["rejected"])
 
 
+class StandardQaPublishingTests(unittest.TestCase):
+    def config(self):
+        import yaml
+        return yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]["ios-denied-qa-testflight-build-upload"]
+
+    def test_existing_workflows_are_preserved_and_only_one_is_added(self):
+        import yaml
+        old = yaml.safe_load(subprocess.check_output(["git", "show", "HEAD:codemagic.yaml"], cwd=ROOT))["workflows"]
+        current = yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]
+        added = "ios-denied-qa-testflight-build-upload"
+        self.assertEqual(set(current), set(old) | {added})
+        for name, value in old.items():
+            if name != added: self.assertEqual(current[name], value)
+
+    def test_standard_workflow_reuses_successful_signing_and_verified_export(self):
+        import yaml
+        workflows = yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]
+        config = self.config()
+        self.assertEqual(config["environment"], workflows["ios-denied-qa-testflight"]["environment"])
+        self.assertEqual(config["artifacts"], workflows["ios-denied-qa-testflight"]["artifacts"])
+        self.assertEqual(config["integrations"], {"app_store_connect": "Oynika Codemagic API"})
+        self.assertEqual(config["publishing"], {"app_store_connect": {
+            "auth": "integration", "submit_to_testflight": False, "submit_to_app_store": False}})
+        self.assertNotIn("triggering", config)
+        script = config["scripts"][0]["script"]
+        self.assertIn('python3 tool/ios_testflight_qa.py --root "$CM_BUILD_DIR" --source-commit "${CM_COMMIT:?Select the QA candidate commit}"', script)
+        for forbidden in ("curl", "ios_qa_upload", "ios_qa_runtime", "ios_qa_apple_diagnostic", "pip install", "--beta-group"):
+            self.assertNotIn(forbidden, script)
+        self.assertEqual(qa.EXPORT, {"testFlightInternalTestingOnly": True, "destination": "export", "manageAppVersionAndBuildNumber": False})
+        self.assertEqual(set(qa.DEFINES), {"OYNIKA_ADS_QA=true", "OYNIKA_ADS_TEST_MODE=true", "OYNIKA_IOS_TESTFLIGHT_QA=true"})
+        self.assertEqual(qa.UNIT, "ca-app-pub-3940256099942544/4411468910")
+
+    def exercise_preflight(self, *, approved=True, branch="qa/ios-denied-ads", trigger="api", workflow="ios-denied-qa-testflight-build-upload", helper_ok=True):
+        import os
+        import shutil
+        bash = Path("C:/Program Files/Git/bin/bash.exe") if os.name == "nt" else Path(shutil.which("bash"))
+        self.assertTrue(bash.is_file())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifact = root / "build/ios_testflight_qa/verified-qa.ipa"
+            artifact.parent.mkdir(parents=True); artifact.write_bytes(b"stale")
+            env = {**os.environ, "CM_BUILD_DIR": root.as_posix(), "CM_BRANCH": branch,
+                   "CM_WORKFLOW_NAME": workflow, "CM_TRIGGER_SOURCE": trigger, "CM_COMMIT": "a" * 40,
+                   "OYNIKA_QA_VERSION": "1.0.1", "OYNIKA_QA_BUILD_NUMBER": "8",
+                   "OYNIKA_QA_OWNER_TESTFLIGHT_APPROVED": "1.0.1(8)" if approved else "1.0.1(7)"}
+            body = '''python3() {
+  printf called > "$CM_BUILD_DIR/build-called"
+  ''' + ('printf fresh > "$CM_BUILD_DIR/build/ios_testflight_qa/verified-qa.ipa"' if helper_ok else 'printf partial > "$CM_BUILD_DIR/build/ios_testflight_qa/verified-qa.ipa"; return 1') + '''
+}
+'''
+            script = root / "preflight.sh"
+            script.write_text(body + self.config()["scripts"][0]["script"] + '\nprintf publish > "$CM_BUILD_DIR/publisher-called"\n', encoding="utf-8")
+            result = subprocess.run([str(bash), "--noprofile", "--norc", script.as_posix()], env=env, capture_output=True, timeout=30)
+            return result.returncode, (root / "build-called").exists(), (root / "publisher-called").exists(), artifact.read_bytes() if artifact.exists() else None
+
+    def test_owner_approval_allows_fresh_build_then_publishing(self):
+        code, called, publisher, artifact = self.exercise_preflight()
+        self.assertEqual(code, 0); self.assertTrue(called); self.assertTrue(publisher); self.assertEqual(artifact, b"fresh")
+
+    def test_unapproved_or_wrong_scope_stops_before_build_and_discards_stale_ipa(self):
+        for options in ({"approved": False}, {"branch": "main"}, {"trigger": "webhook"}, {"workflow": "ios-denied-qa-upload"}):
+            code, called, publisher, artifact = self.exercise_preflight(**options)
+            self.assertNotEqual(code, 0); self.assertFalse(called); self.assertFalse(publisher); self.assertIsNone(artifact)
+
+    def test_failed_build_never_reaches_publishing_or_leaves_stale_ipa(self):
+        code, called, publisher, artifact = self.exercise_preflight(helper_ok=False)
+        self.assertNotEqual(code, 0); self.assertTrue(called); self.assertFalse(publisher); self.assertIsNone(artifact)
+
+
 if __name__ == "__main__":
     unittest.main()

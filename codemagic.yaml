@@ -69,6 +69,46 @@ workflows:
       - build/ios_testflight_qa/report.json
       - build/ios_testflight_qa/entitlements-summary.json
       - build/ios_testflight_qa/*.log
+  ios-denied-qa-testflight-build-upload:
+    name: ios-denied-qa-testflight-build-upload
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    integrations:
+      app_store_connect: Oynika Codemagic API
+    environment:
+      flutter: 3.38.10
+      xcode: 26.6
+      cocoapods: default
+      groups:
+        - oynika_ios_ads_qa
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.oynika.app
+    scripts:
+      - name: Build and verify fresh INTERNAL-ONLY QA IPA for upload
+        script: |
+          set +x
+          set -euo pipefail
+          cd "${CM_BUILD_DIR:?}"
+          # Failed preflight must never leave an old publishable IPA.
+          rm -f build/ios_testflight_qa/verified-qa.ipa
+          trap 'status=$?; if [ "$status" -ne 0 ]; then rm -f build/ios_testflight_qa/verified-qa.ipa; fi' EXIT
+          [ "${CM_BRANCH:-}" = qa/ios-denied-ads ] || { echo 'QA branch required.' >&2; exit 1; }
+          [ "${CM_WORKFLOW_NAME:-}" = ios-denied-qa-testflight-build-upload ] || { echo 'Wrong workflow.' >&2; exit 1; }
+          [ "${CM_TRIGGER_SOURCE:-}" = api ] || { echo 'Manual start required.' >&2; exit 1; }
+          [ -n "${OYNIKA_QA_VERSION:-}" ] && [ -n "${OYNIKA_QA_BUILD_NUMBER:-}" ] || { echo 'Set a fresh QA version/build.' >&2; exit 1; }
+          [ "${OYNIKA_QA_OWNER_TESTFLIGHT_APPROVED:-}" = "$OYNIKA_QA_VERSION($OYNIKA_QA_BUILD_NUMBER)" ] || { echo 'Confirm unused build number and automatic internal access limited to your own account.' >&2; exit 1; }
+          python3 tool/ios_testflight_qa.py --root "$CM_BUILD_DIR" --source-commit "${CM_COMMIT:?Select the QA candidate commit}"
+    artifacts:
+      - build/ios_testflight_qa/verified-qa.ipa
+      - build/ios_testflight_qa/report.json
+      - build/ios_testflight_qa/entitlements-summary.json
+      - build/ios_testflight_qa/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
   ios-denied-qa-upload:
     name: ios-denied-qa-upload
     instance_type: mac_mini_m2
