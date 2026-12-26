@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 import zipfile
 
+import apple_api_diagnostics
+
 from ios_keychain_validation import (compare_entitlements, load_baseline,
                                     selected_summary, profile_summary)
 from ios_testflight_qa import CONFIGURATION, DEFINES, UNIT, validate_info
@@ -400,12 +402,15 @@ def validate_groups(groups):
 
 def assert_no_automatic_distribution(apple_id, env):
     # Read-only existing Codemagic SDK client; never create/update groups or invitations.
+    apple_api_diagnostics.step("legacy.sdk_import")
     from codemagic.apple import AppStoreConnectApiClient
+    apple_api_diagnostics.step("legacy.client_init")
     client = AppStoreConnectApiClient(
         key_identifier=env["APP_STORE_CONNECT_KEY_IDENTIFIER"],
         issuer_id=env["APP_STORE_CONNECT_ISSUER_ID"],
         private_key=env["APP_STORE_CONNECT_PRIVATE_KEY"],
         log_requests=False, enable_jwt_cache=False, request_timeout=30)
+    apple_api_diagnostics.step("legacy.groups_list")
     validate_groups(client.beta_groups.list(client.beta_groups.Filter(app=apple_id)))
 
 
@@ -447,7 +452,9 @@ def main():
             report["stage"] = "apple-duplicate-check"
             assert_absent(apple_id, env)
             report["stage"] = "apple-automatic-distribution-check"
-            assert_no_automatic_distribution(apple_id, env)
+            report["apple_distribution_diagnostic"] = {}
+            apple_api_diagnostics.capture_legacy(lambda: assert_no_automatic_distribution(apple_id, env),
+                                                 report["apple_distribution_diagnostic"])
             report["automatic_distribution_disabled_at_preflight"] = True
             # Hash immediately before the only mutating remote operation; no rebuild/re-sign/export.
             require(sha256(ipa) == SHA256, "IPA changed after verification.")

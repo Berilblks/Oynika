@@ -1,6 +1,7 @@
 """Local-only upload security tests. Network, Apple SDK and native commands mocked."""
 
 import copy
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 import hashlib
 import importlib.util
@@ -316,6 +317,7 @@ class UploadTests(unittest.TestCase):
             with patch.object(sys, "argv", ["helper", "--root", path]), patch.object(qa.os, "environ", e), \
                  patch.object(qa.platform, "system", return_value="Darwin"), patch.object(qa, "manifest"), \
                  patch.object(qa, "load_baseline"), patch.object(qa, "fetch", side_effect=fetch), \
+                 patch.object(qa.apple_api_diagnostics, "quiet_sdk", return_value=nullcontext()), \
                  patch.object(qa, "zip_reports", wraps=qa.zip_reports) as zip_reader, \
                  patch.object(qa, "validate_ipa", side_effect=lambda *a: check("signature")), \
                  patch.object(qa, "assert_absent", side_effect=lambda *a: check("duplicate")), \
