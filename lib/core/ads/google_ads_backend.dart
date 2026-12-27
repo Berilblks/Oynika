@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show appFlavor;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -9,6 +10,7 @@ import 'ad_units.dart';
 import 'ads_service.dart';
 import 'ads_diagnostics.dart';
 import 'ios_tracking_consent.dart';
+import 'ios_ad_policy.dart';
 
 final adsServiceProvider = Provider<AdsService>((ref) {
   const testDevices = kReleaseMode
@@ -58,6 +60,26 @@ void _logAdQa(String message) {
 
 class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
   GoogleAdsBackend(this.testDevices, {this.diagnostics});
+  @visibleForTesting
+  bool get isReleaseBuild => kReleaseMode;
+  @visibleForTesting
+  bool get productionNpaRequested => iosProductionNpaEnabled;
+  // Reject accidental experimental configuration; never fall back to live ads.
+  bool get _unsupportedQaVariant =>
+      isIOS &&
+      (appFlavor == 'iosAdsQa' ||
+          const bool.fromEnvironment('OYNIKA_IOS_TESTFLIGHT_QA') ||
+          const bool.fromEnvironment('OYNIKA_IOS_DENIED_QA'));
+  bool get _productionNpaAvailable =>
+      isIOS &&
+      isReleaseBuild &&
+      !_unsupportedQaVariant &&
+      productionNpaRequested;
+  bool _productionNpaSession = false;
+
+  bool _sdkInitialized = false;
+  String? _nativeSnapshot;
+  IosAdMode _mode = IosAdMode.disabled;
   final AdsDiagnostics? diagnostics;
   final List<String> testDevices;
   final _tracking = IosTrackingConsent();
@@ -68,34 +90,57 @@ class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
   @override
   Future<String?> privacyRevision() async {
     if (!isIOS) return 'android';
+    if (_unsupportedQaVariant) return null;
     final snapshot = await _tracking.snapshot();
+    _nativeSnapshot = snapshot;
+    if (_productionNpaAvailable &&
+        snapshot != null &&
+        (snapshot.startsWith('denied:') ||
+            snapshot.startsWith('restricted:'))) {
+      _productionNpaSession = true;
+    }
     diagnostics?.set(
       AdQaField.tracking,
       snapshot?.split(':').first ?? 'unknown',
     );
-    return _consentFlowComplete &&
-            snapshot != null &&
-            snapshot.startsWith('authorized:')
-        ? snapshot
-        : null;
+    final policy = IosAdPolicy.evaluate(
+      consentFlowComplete: _consentFlowComplete,
+      trackingSnapshot: snapshot,
+      productionNpaEnabled: _productionNpaAvailable,
+      productionSessionNpa: _productionNpaSession,
+    );
+    _mode = policy.mode;
+    return policy.revision;
   }
 
   @visibleForTesting
-  AdRequest get adRequest => const AdRequest();
+  AdRequest get adRequest => _mode == IosAdMode.nonPersonalized
+      ? const AdRequest(nonPersonalizedAds: true)
+      : const AdRequest();
 
   @visibleForTesting
   bool get isIOS => Platform.isIOS;
 
   @override
-  Future<void> updateConsent() {
+  Future<void> updateConsent() async {
     _consentFlowComplete = false;
-    const forceEea = kDebugMode && bool.fromEnvironment('OYNIKA_UMP_DEBUG_EEA');
+    if (_unsupportedQaVariant) {
+      throw StateError(
+        'Experimental QA configuration excluded from production',
+      );
+    }
+    final productionIos = isIOS && isReleaseBuild;
+    final forceEea =
+        !productionIos &&
+        kDebugMode &&
+        const bool.fromEnvironment('OYNIKA_UMP_DEBUG_EEA');
     final result = Completer<void>();
     _logAdQa('UMP update started (EEA override: $forceEea)');
     diagnostics?.set(AdQaField.umpUpdate, 'Güncelleniyor');
     ConsentInformation.instance.requestConsentInfoUpdate(
       ConsentRequestParameters(
-        consentDebugSettings: testDevices.isEmpty && !forceEea
+        consentDebugSettings:
+            productionIos || (testDevices.isEmpty && !forceEea)
             ? null
             : ConsentDebugSettings(
                 testIdentifiers: testDevices,
@@ -196,11 +241,20 @@ class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
         RequestConfiguration(testDeviceIds: testDevices),
       );
     }
+    // Native configuration is asynchronous: authorization may have been revoked
+    // while it was pending. Do not start the SDK using the earlier decision.
+    if (isIOS && !await canRequestAds()) {
+      throw StateError('iOS consent changed before SDK initialization');
+    }
+    if (_mode == IosAdMode.nonPersonalized) {
+      await _applyProductionPrivacy();
+    }
     final pending = _sdkInitialization ??= MobileAds.instance
         .initialize()
         .then<void>((_) {});
     try {
       await pending;
+      _sdkInitialized = true;
     } catch (_) {
       if (identical(_sdkInitialization, pending)) _sdkInitialization = null;
       rethrow;
@@ -210,6 +264,21 @@ class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
   @override
   Future<InterstitialPlacement?> loadInterstitial(String unit) async {
     if (!await canRequestAds()) return null;
+    if (_productionNpaAvailable && !_sdkInitialized) return null;
+    final checkedPrivacy = _productionNpaAvailable;
+    final loadRevision = checkedPrivacy ? await privacyRevision() : null;
+    if (checkedPrivacy && loadRevision == null) {
+      return null;
+    }
+    // The SDK can already be initialized when ATT changes in system settings.
+    // Apply the stricter session configuration before a new request as well.
+    if (_mode == IosAdMode.nonPersonalized) {
+      await _applyProductionPrivacy();
+    }
+    if (checkedPrivacy &&
+        (!await canRequestAds() || await privacyRevision() != loadRevision)) {
+      return null;
+    }
     final result = Completer<InterstitialPlacement?>();
     try {
       await InterstitialAd.load(
@@ -232,7 +301,29 @@ class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
           },
         ),
       ).timeout(const Duration(seconds: 15));
-      return await result.future.timeout(const Duration(seconds: 15));
+      final placement = await result.future.timeout(
+        const Duration(seconds: 15),
+      );
+      if (checkedPrivacy) {
+        if (!await canRequestAds() || await privacyRevision() != loadRevision) {
+          placement?.dispose();
+          return null;
+        }
+        if (placement != null) {
+          return _PrivacyCheckedPlacement(placement, () async {
+            if (!await canRequestAds() ||
+                await privacyRevision() != loadRevision) {
+              return false;
+            }
+            if (_mode == IosAdMode.nonPersonalized) {
+              await _applyProductionPrivacy();
+            }
+            return await canRequestAds() &&
+                await privacyRevision() == loadRevision;
+          });
+        }
+      }
+      return placement;
     } catch (error) {
       diagnostics?.set(
         AdQaField.loadError,
@@ -249,6 +340,55 @@ class GoogleAdsBackend implements AdsBackend, AdsPrivacyBackend {
       }
       return null;
     }
+  }
+
+  Future<void> _applyProductionPrivacy() async {
+    final expected = _nativeSnapshot;
+    if (!_productionNpaAvailable ||
+        _mode != IosAdMode.nonPersonalized ||
+        expected == null) {
+      throw StateError('Production NPA policy unavailable');
+    }
+    final applied = await IosTrackingConsent.channel
+        .invokeMethod<bool>('configureProductionNpa', {
+          'expectedSnapshot': expected,
+        })
+        .timeout(const Duration(seconds: 3));
+    if (applied != true ||
+        !await canRequestAds() ||
+        _nativeSnapshot != expected ||
+        _mode != IosAdMode.nonPersonalized) {
+      throw StateError('Production NPA controls or consent changed');
+    }
+  }
+}
+
+class _PrivacyCheckedPlacement implements InterstitialPlacement {
+  _PrivacyCheckedPlacement(this.inner, this.allowed);
+  final InterstitialPlacement inner;
+  final Future<bool> Function() allowed;
+  bool _disposed = false;
+  bool _used = false;
+  @override
+  Future<void> show() async {
+    if (_disposed || _used) return;
+    _used = true;
+    try {
+      if (!await allowed() || _disposed) {
+        throw StateError('Ad consent revision changed');
+      }
+    } catch (_) {
+      dispose();
+      rethrow;
+    }
+    await inner.show();
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    inner.dispose();
   }
 }
 

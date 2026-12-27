@@ -1,6 +1,7 @@
 import AppTrackingTransparency
 import Flutter
 import UIKit
+import GoogleMobileAds
 
 // UIKit landscapeLeft has Home on the left: natural device X points down.
 // These interface names are opposite to UIDeviceOrientation's landscape names.
@@ -28,8 +29,17 @@ func adsConsentSignals(defaults: UserDefaults, applicationID: String) -> NSDicti
 @objc class AppDelegate: FlutterAppDelegate {
   private var adsPrivacySnapshot: NSDictionary?
   private var adsPrivacyRevision = 0
+  // Independent approved release policy; no environment or QA bypass.
+  // NPA/PPT/FPF settings are not a guarantee about every recipient's data use.
+  private let productionNpaEnabled = true
+
+  private var isTestflightQaArtifact: Bool {
+    return (Bundle.main.object(forInfoDictionaryKey: "OynikaInternalAdsQA") as? Bool == true) ||
+      (Bundle.main.object(forInfoDictionaryKey: "OynikaAdsBuildVariant") as? String == "internalTestflightQa")
+  }
 
   private func adsPrivacyState() -> String {
+    if isTestflightQaArtifact { return "unknown:0" }
     let status: String
     switch ATTrackingManager.trackingAuthorizationStatus {
     case .authorized: status = "authorized"
@@ -57,6 +67,29 @@ func adsConsentSignals(defaults: UserDefaults, applicationID: String) -> NSDicti
     if let controller = window?.rootViewController as? FlutterViewController {
       FlutterMethodChannel(name: "oynika/ads_privacy", binaryMessenger: controller.binaryMessenger)
         .setMethodCallHandler { [weak self] call, result in
+          if call.method == "configureProductionNpa" {
+            #if !DEBUG && !OYNIKA_INTERNAL_ADS_QA
+            guard let self = self, self.productionNpaEnabled,
+                  !self.isTestflightQaArtifact,
+                  Bundle.main.bundleIdentifier == "com.oynika.app",
+                  UIApplication.shared.applicationState == .active,
+                  let arguments = call.arguments as? [String: Any],
+                  let expected = arguments["expectedSnapshot"] as? String,
+                  self.adsPrivacyState() == expected,
+                  (expected.hasPrefix("authorized:") || expected.hasPrefix("denied:") || expected.hasPrefix("restricted:")) else {
+              result(FlutterError(code: "productionNpaUnavailable", message: "Production NPA controls unavailable", details: nil))
+              return
+            }
+            MobileAds.shared.requestConfiguration.setPublisherFirstPartyIDEnabled(false)
+            MobileAds.shared.requestConfiguration.publisherPrivacyPersonalizationState = .disabled
+            MobileAds.shared.requestConfiguration.coarseLocationCollectionEnabled = false
+            result(MobileAds.shared.requestConfiguration.publisherPrivacyPersonalizationState == .disabled &&
+              !MobileAds.shared.requestConfiguration.coarseLocationCollectionEnabled)
+            #else
+            result(FlutterError(code: "productionNpaUnavailable", message: "Production NPA excluded from QA/Debug", details: nil))
+            #endif
+            return
+          }
           guard call.method == "snapshot" else {
             result(FlutterMethodNotImplemented)
             return
