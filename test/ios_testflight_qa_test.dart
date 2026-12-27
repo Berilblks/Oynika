@@ -257,8 +257,10 @@ void main() {
       expect(events, isNot(contains('capability')));
       expect(events, isNot(contains('ppt')));
       att = 'denied:2';
-      expect(await b.canRequestAds(), isFalse);
-      expect(await b.privacyRevision(), isNull);
+      expect(await b.canRequestAds(), isTrue);
+      expect(await b.privacyRevision(), 'denied:2|production-npa');
+      expect(b.adRequest.nonPersonalizedAds, isTrue);
+      expect(events, isNot(contains('capability')));
     },
   );
   test(

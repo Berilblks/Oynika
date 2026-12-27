@@ -90,6 +90,11 @@ class GoogleAdsBackend
   bool get isQaFlavor => appFlavor == iosAdsQaFlavor;
   bool get testflightQaIntent => isIOS && (_testflightQa || isQaFlavor);
   bool get _candidate => deniedQaEnabled || testflightQaIntent;
+  @visibleForTesting
+  bool get productionNpaRequested => iosProductionNpaEnabled;
+  bool get _productionNpaAvailable =>
+      isIOS && isReleaseBuild && !_qa && !_candidate && productionNpaRequested;
+  bool _productionNpaSession = false;
 
   Future<bool> _verifyReleaseQa() async {
     if (!testflightQaIntent) return false;
@@ -153,6 +158,12 @@ class GoogleAdsBackend
     if (testflightQaIntent && !await _verifyReleaseQa()) return null;
     final snapshot = await _tracking.snapshot();
     _nativeSnapshot = snapshot;
+    if (_productionNpaAvailable &&
+        snapshot != null &&
+        (snapshot.startsWith('denied:') ||
+            snapshot.startsWith('restricted:'))) {
+      _productionNpaSession = true;
+    }
     if (deniedQaEnabled &&
         snapshot != null &&
         (snapshot.startsWith('denied:') ||
@@ -169,6 +180,8 @@ class GoogleAdsBackend
       debugQaCandidate: deniedQaEnabled,
       testflightQaCandidate: testflightQaIntent && _releaseQaVerified,
       sessionNpa: _npaSession,
+      productionNpaEnabled: _productionNpaAvailable,
+      productionSessionNpa: _productionNpaSession,
     );
     _mode = policy.mode;
     diagnostics?.set(AdQaField.policy, '${policy.mode.name}/${policy.reason}');
@@ -177,7 +190,9 @@ class GoogleAdsBackend
 
   @visibleForTesting
   AdRequest get adRequest =>
-      testflightQaIntent || (deniedQaEnabled && _npaSession)
+      testflightQaIntent ||
+          (deniedQaEnabled && _npaSession) ||
+          _mode == IosAdMode.nonPersonalized
       ? const AdRequest(nonPersonalizedAds: true)
       : const AdRequest();
 
@@ -190,13 +205,18 @@ class GoogleAdsBackend
     if (testflightQaIntent && !await _verifyReleaseQa()) {
       throw StateError('Release QA configuration unavailable');
     }
-    const forceEea = kDebugMode && bool.fromEnvironment('OYNIKA_UMP_DEBUG_EEA');
+    final productionIos = isIOS && isReleaseBuild && !testflightQaIntent;
+    final forceEea =
+        !productionIos &&
+        kDebugMode &&
+        const bool.fromEnvironment('OYNIKA_UMP_DEBUG_EEA');
     final result = Completer<void>();
     _logAdQa('UMP update started (EEA override: $forceEea)');
     diagnostics?.set(AdQaField.umpUpdate, 'Güncelleniyor');
     ConsentInformation.instance.requestConsentInfoUpdate(
       ConsentRequestParameters(
-        consentDebugSettings: testDevices.isEmpty && !forceEea
+        consentDebugSettings:
+            productionIos || (testDevices.isEmpty && !forceEea)
             ? null
             : ConsentDebugSettings(
                 testIdentifiers: testDevices,
@@ -308,6 +328,9 @@ class GoogleAdsBackend
         throw StateError('Consent changed while applying QA controls');
       }
     }
+    if (_mode == IosAdMode.nonPersonalized) {
+      await _applyProductionPrivacy();
+    }
     final pending = _sdkInitialization ??= MobileAds.instance
         .initialize()
         .then<void>((_) {});
@@ -326,6 +349,13 @@ class GoogleAdsBackend
     if (_candidate && unit != iosQaInterstitialUnit) return null;
     if (_candidate && !_sdkInitialized) return null;
     if (!await canRequestAds()) return null;
+    if (_productionNpaAvailable && !_sdkInitialized) return null;
+    final checkedPrivacy = testflightQaIntent || _productionNpaAvailable;
+    final loadRevision = checkedPrivacy ? await privacyRevision() : null;
+    if (checkedPrivacy &&
+        (loadRevision == null || (testflightQaIntent && !_releaseQaVerified))) {
+      return null;
+    }
     // The SDK can already be initialized when ATT changes in system settings.
     // Apply the stricter session configuration before a new request as well.
     if (((deniedQaEnabled && _npaSession) || testflightQaIntent) &&
@@ -334,8 +364,11 @@ class GoogleAdsBackend
       if (!await canRequestAds()) return null;
     }
     if (_mode == IosAdMode.qaCandidate && !_pptApplied) return null;
-    final loadRevision = testflightQaIntent ? await privacyRevision() : null;
-    if (testflightQaIntent && (loadRevision == null || !_releaseQaVerified)) {
+    if (_mode == IosAdMode.nonPersonalized) {
+      await _applyProductionPrivacy();
+    }
+    if (checkedPrivacy &&
+        (!await canRequestAds() || await privacyRevision() != loadRevision)) {
       return null;
     }
     final result = Completer<InterstitialPlacement?>();
@@ -363,18 +396,23 @@ class GoogleAdsBackend
       final placement = await result.future.timeout(
         const Duration(seconds: 15),
       );
-      if (testflightQaIntent) {
+      if (checkedPrivacy) {
         if (!await canRequestAds() || await privacyRevision() != loadRevision) {
           placement?.dispose();
           return null;
         }
         if (placement != null) {
-          return _QaCheckedPlacement(
-            placement,
-            () async =>
-                await canRequestAds() &&
-                await privacyRevision() == loadRevision,
-          );
+          return _PrivacyCheckedPlacement(placement, () async {
+            if (!await canRequestAds() ||
+                await privacyRevision() != loadRevision) {
+              return false;
+            }
+            if (_mode == IosAdMode.nonPersonalized) {
+              await _applyProductionPrivacy();
+            }
+            return await canRequestAds() &&
+                await privacyRevision() == loadRevision;
+          });
         }
       }
       return placement;
@@ -393,6 +431,26 @@ class GoogleAdsBackend
         result.complete(null);
       }
       return null;
+    }
+  }
+
+  Future<void> _applyProductionPrivacy() async {
+    final expected = _nativeSnapshot;
+    if (!_productionNpaAvailable ||
+        _mode != IosAdMode.nonPersonalized ||
+        expected == null) {
+      throw StateError('Production NPA policy unavailable');
+    }
+    final applied = await IosTrackingConsent.channel
+        .invokeMethod<bool>('configureProductionNpa', {
+          'expectedSnapshot': expected,
+        })
+        .timeout(const Duration(seconds: 3));
+    if (applied != true ||
+        !await canRequestAds() ||
+        _nativeSnapshot != expected ||
+        _mode != IosAdMode.nonPersonalized) {
+      throw StateError('Production NPA controls or consent changed');
     }
   }
 
@@ -455,8 +513,8 @@ class GoogleAdsBackend
   }
 }
 
-class _QaCheckedPlacement implements InterstitialPlacement {
-  _QaCheckedPlacement(this.inner, this.allowed);
+class _PrivacyCheckedPlacement implements InterstitialPlacement {
+  _PrivacyCheckedPlacement(this.inner, this.allowed);
   final InterstitialPlacement inner;
   final Future<bool> Function() allowed;
   bool _disposed = false;
@@ -467,7 +525,7 @@ class _QaCheckedPlacement implements InterstitialPlacement {
     _used = true;
     try {
       if (!await allowed() || _disposed) {
-        throw StateError('QA consent revision changed');
+        throw StateError('Ad consent revision changed');
       }
     } catch (_) {
       dispose();

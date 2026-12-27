@@ -3,6 +3,51 @@ import 'package:oynika/core/ads/ios_ad_policy.dart';
 import 'package:oynika/core/ads/ios_denied_qa.dart';
 
 void main() {
+  test(
+    'Production NPA requires policy opt-in and never claims verified non-tracking',
+    () {
+      for (final state in ['denied', 'restricted']) {
+        expect(
+          IosAdPolicy.evaluate(
+            consentFlowComplete: true,
+            trackingSnapshot: '$state:1',
+          ).revision,
+          isNull,
+        );
+        final ready = IosAdPolicy.evaluate(
+          consentFlowComplete: true,
+          trackingSnapshot: '$state:1',
+          productionNpaEnabled: true,
+        );
+        expect(ready.mode, IosAdMode.nonPersonalized);
+        expect(ready.revision, '$state:1|production-npa');
+        expect(ready.mode, isNot(IosAdMode.verifiedNonTracking));
+      }
+      for (final snapshot in [
+        'notDetermined:1',
+        'unknown:1',
+        null,
+        'other:1',
+      ]) {
+        expect(
+          IosAdPolicy.evaluate(
+            consentFlowComplete: true,
+            trackingSnapshot: snapshot,
+            productionNpaEnabled: true,
+          ).revision,
+          isNull,
+        );
+      }
+      expect(
+        IosAdPolicy.evaluate(
+          consentFlowComplete: false,
+          trackingSnapshot: 'denied:1',
+          productionNpaEnabled: true,
+        ).revision,
+        isNull,
+      );
+    },
+  );
   test('Candidate requires debug, QA and explicit experiment together', () {
     for (final debug in [false, true]) {
       for (final qa in [false, true]) {

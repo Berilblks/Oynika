@@ -1,5 +1,15 @@
 /// App policy is distinct from the ad mode selected by Google using UMP/TCF.
-enum IosAdMode { consented, verifiedNonTracking, qaCandidate, disabled }
+// Enabled by release-policy approval, never by a QA/remote switch. NPA is not
+// a claim that the SDK and every recipient perform no data processing.
+const iosProductionNpaEnabled = true;
+
+enum IosAdMode {
+  consented,
+  verifiedNonTracking,
+  qaCandidate,
+  nonPersonalized,
+  disabled,
+}
 
 class IosAdPolicy {
   const IosAdPolicy._(this.mode, this.reason, this.revision);
@@ -8,14 +18,16 @@ class IosAdPolicy {
   final String reason;
   final String? revision;
 
-  /// Production never asserts third-party non-tracking behavior. The caller can
-  /// enable an explicitly unverified debug/test-only candidate, not verification.
+  /// App-selected NPA is not a verification of third-party tracking behavior.
+  /// Regional eligibility and native controls remain independently required.
   factory IosAdPolicy.evaluate({
     required bool consentFlowComplete,
     required String? trackingSnapshot,
     bool debugQaCandidate = false,
     bool testflightQaCandidate = false,
     bool sessionNpa = false,
+    bool productionNpaEnabled = false,
+    bool productionSessionNpa = false,
   }) {
     if (!consentFlowComplete) {
       return const IosAdPolicy._(IosAdMode.disabled, 'consentIncomplete', null);
@@ -43,6 +55,13 @@ class IosAdPolicy {
             '$trackingSnapshot|qa-npa',
           );
         }
+        if (productionNpaEnabled && productionSessionNpa) {
+          return IosAdPolicy._(
+            IosAdMode.nonPersonalized,
+            'conservativeProductionSession',
+            '$trackingSnapshot|production-npa',
+          );
+        }
         return IosAdPolicy._(
           IosAdMode.consented,
           'authorized',
@@ -55,6 +74,13 @@ class IosAdPolicy {
             IosAdMode.qaCandidate,
             'debugTestAdsOnly',
             '$trackingSnapshot|qa-npa',
+          );
+        }
+        if (productionNpaEnabled) {
+          return IosAdPolicy._(
+            IosAdMode.nonPersonalized,
+            'productionNpa',
+            '$trackingSnapshot|production-npa',
           );
         }
         return const IosAdPolicy._(
